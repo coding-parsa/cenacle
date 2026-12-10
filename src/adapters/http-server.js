@@ -1,0 +1,229 @@
+// HttpServer: the only door into the app. It speaks REST + SSE to the browser
+// and calls the ChatService use cases; it owns no chat logic of its own.
+
+import { createServer } from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { PromptRejected } from "../app/chat-service.js";
+
+const TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+};
+
+function sendJson(res, status, value) {
+  const body = JSON.stringify(value);
+  res.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "content-length": Buffer.byteLength(body),
+    "cache-control": "no-store",
+  });
+  res.end(body);
+}
+
+function methodNotAllowed(res, allowed) {
+  res.setHeader("allow", allowed);
+  sendJson(res, 405, { error: "method not allowed" });
+}
+
+/** Read and parse a JSON body, refusing anything over the limit. */
+function readJson(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    let overflow = false;
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > limit) {
+        overflow = true;
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      if (overflow) {
+        reject(Object.assign(new Error("body too large"), { status: 413 }));
+        return;
+      }
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"));
+      } catch {
+        reject(Object.assign(new Error("invalid json"), { status: 400 }));
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+/** Serve one file from webRoot; anything resolving outside it is not found. */
+async function serveStatic(res, root, pathname) {
+  let relative;
+  try {
+    relative = decodeURIComponent(pathname);
+  } catch {
+    sendJson(res, 400, { error: "bad path" });
+    return;
+  }
+  if (relative === "/") relative = "/index.html";
+  const base = path.resolve(root);
+  const file = path.resolve(base, `.${relative}`);
+  if (file !== base && !file.startsWith(`${base}${path.sep}`)) {
+    sendJson(res, 404, { error: "not found" });
+    return;
+  }
+  try {
+    const data = await fs.promises.readFile(file);
+    res.writeHead(200, {
+      "content-type": TYPES[path.extname(file)] || "application/octet-stream",
+      "content-length": data.length,
+      "cache-control": "no-cache",
+    });
+    res.end(data);
+  } catch {
+    sendJson(res, 404, { error: "not found" });
+  }
+}
+
+export function createHttpServer({
+  service,
+  webRoot,
+  host = "127.0.0.1",
+  port = 5190,
+  bodyLimit = 1024 * 1024,
+  keepAliveMs = 25_000,
+}) {
+  const clients = new Set();
+
+  function events(req, res) {
+    res.writeHead(200, {
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-cache",
+      connection: "keep-alive",
+      "x-accel-buffering": "no",
+    });
+    const write = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    write("snapshot", service.snapshot());
+    let pendingState = null;
+    const off = service.subscribe((event) => {
+      write("domain", event);
+      if (pendingState) return;
+      pendingState = setTimeout(() => {
+        pendingState = null;
+        write("state", service.snapshot());
+      }, 40);
+      pendingState.unref?.();
+    });
+    const ping = setInterval(() => res.write(": ping\n\n"), keepAliveMs);
+    ping.unref?.();
+    clients.add(res);
+    let closed = false;
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      clearInterval(ping);
+      if (pendingState) clearTimeout(pendingState);
+      off();
+      clients.delete(res);
+    };
+    req.on("close", cleanup);
+    res.on("close", cleanup);
+  }
+
+  async function handle(req, res) {
+    const { pathname } = new URL(req.url, "http://localhost");
+
+    if (pathname === "/api/health") {
+      if (req.method !== "GET") return methodNotAllowed(res, "GET");
+      return sendJson(res, 200, { ok: true, status: service.snapshot().status });
+    }
+    if (pathname === "/api/state") {
+      if (req.method !== "GET") return methodNotAllowed(res, "GET");
+      return sendJson(res, 200, service.snapshot());
+    }
+    if (pathname === "/api/events") {
+      if (req.method !== "GET") return methodNotAllowed(res, "GET");
+      return events(req, res);
+    }
+    if (pathname === "/api/prompt") {
+      if (req.method !== "POST") return methodNotAllowed(res, "POST");
+      let body;
+      try {
+        body = await readJson(req, bodyLimit);
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.message });
+      }
+      const message = typeof body.message === "string" ? body.message.trim() : "";
+      if (!message) return sendJson(res, 400, { error: "message is required" });
+      try {
+        const result = await service.prompt(message);
+        return sendJson(res, 200, { ok: true, disposition: result.disposition });
+      } catch (err) {
+        return sendJson(res, err instanceof PromptRejected ? 409 : 500, { error: err.message });
+      }
+    }
+    if (pathname === "/api/abort") {
+      if (req.method !== "POST") return methodNotAllowed(res, "POST");
+      try {
+        await service.abort();
+        return sendJson(res, 200, { ok: true });
+      } catch (err) {
+        return sendJson(res, 500, { error: err.message });
+      }
+    }
+    if (pathname.startsWith("/api/")) return sendJson(res, 404, { error: "not found" });
+    if (req.method !== "GET") return methodNotAllowed(res, "GET");
+    return serveStatic(res, webRoot, pathname);
+  }
+
+  const server = createServer((req, res) => {
+    handle(req, res).catch((err) => {
+      try {
+        sendJson(res, 500, { error: err.message });
+      } catch {
+        // response already gone
+      }
+    });
+  });
+
+  const app = {
+    server,
+    port,
+    url: "",
+    async start() {
+      await new Promise((resolve, reject) => {
+        const onError = (err) => {
+          server.off("listening", onListening);
+          reject(err);
+        };
+        const onListening = () => {
+          server.off("error", onError);
+          resolve();
+        };
+        server.once("error", onError);
+        server.once("listening", onListening);
+        server.listen(port, host);
+      });
+      app.port = server.address().port;
+      app.url = `http://${host}:${app.port}`;
+      return app;
+    },
+    async stop() {
+      for (const res of [...clients]) {
+        try {
+          res.end();
+        } catch {
+          // already closed
+        }
+      }
+      clients.clear();
+      await new Promise((resolve) => server.close(() => resolve()));
+    },
+  };
+  return app;
+}

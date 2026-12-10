@@ -1,0 +1,13 @@
+{
+  "name": "pidesk-mini",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The smallest PiDesk: one pi RPC child, one web UI.",
+  "type": "module",
+  "main": "src/main.js",
+  "engines": { "node": ">=22.19.0" },
+  "scripts": {
+    "start": "node src/main.js",
+    "test": "node --test test/"
+  }
+}

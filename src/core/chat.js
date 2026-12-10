@@ -1,0 +1,191 @@
+// ChatSession: the one aggregate. It owns the conversation the UI paints and
+// knows nothing about pi, HTTP or processes. Adapters translate into the
+// domain events applied here.
+
+const isBlockDone = (block) => block.kind === "tool" || block.done === true;
+
+export class ChatSession {
+  /**
+   * @param {{now?: () => number}} [opts]
+   */
+  constructor({ now = Date.now } = {}) {
+    this.now = now;
+    /** @type {"idle"|"working"|"error"} */
+    this.status = "idle";
+    /** @type {Array<object>} */
+    this.messages = [];
+    this.queue = { steering: [], followUp: [] };
+    this.seq = 0;
+    this.currentId = null;
+  }
+
+  nextId() {
+    return `m${++this.seq}`;
+  }
+
+  /** The message the next assistant block belongs to, created on demand. */
+  currentMessage() {
+    let message = this.messages.find((m) => m.id === this.currentId);
+    if (!message) {
+      message = { id: this.nextId(), role: "assistant", at: this.now(), blocks: [] };
+      this.messages.push(message);
+      this.currentId = message.id;
+    }
+    return message;
+  }
+
+  addUser(text) {
+    const message = {
+      id: this.nextId(),
+      role: "user",
+      at: this.now(),
+      blocks: [{ kind: "text", text: String(text), done: true }],
+    };
+    this.messages.push(message);
+    this.currentId = null;
+    return message;
+  }
+
+  closeBlocks(message) {
+    if (!message) return;
+    for (const block of message.blocks) {
+      if (block.kind === "text" || block.kind === "thinking") block.done = true;
+    }
+  }
+
+  addNotice(level, text) {
+    const block = { kind: "notice", level, text: String(text), done: true };
+    if (this.currentId) {
+      this.currentMessage().blocks.push(block);
+      return;
+    }
+    this.messages.push({
+      id: this.nextId(),
+      role: "system",
+      at: this.now(),
+      blocks: [block],
+    });
+  }
+
+  /** One content block of a given kind and content index, created on demand. */
+  contentBlock(message, kind, index) {
+    let block = message.blocks.find((b) => b.kind === kind && b.index === index);
+    if (!block) {
+      block = { kind, index, text: "", done: false };
+      message.blocks.push(block);
+    }
+    return block;
+  }
+
+  findTool(callId) {
+    for (const message of this.messages) {
+      const block = message.blocks.find((b) => b.kind === "tool" && b.callId === callId);
+      if (block) return block;
+    }
+    return null;
+  }
+
+  /**
+   * @param {object} event one domain event (see docs/specs/minimal-v1.md)
+   */
+  apply(event) {
+    switch (event.type) {
+      case "user_message":
+        this.addUser(event.text);
+        return;
+      case "turn_started":
+        this.status = "working";
+        this.currentId = null;
+        this.currentMessage();
+        return;
+      case "text_delta":
+        this.contentBlock(this.currentMessage(), "text", event.index ?? 0).text += event.text;
+        return;
+      case "text_end": {
+        const block = this.contentBlock(this.currentMessage(), "text", event.index ?? 0);
+        block.text = event.text;
+        block.done = true;
+        return;
+      }
+      case "thinking_delta":
+        this.contentBlock(this.currentMessage(), "thinking", event.index ?? 0).text += event.text;
+        return;
+      case "thinking_end": {
+        const block = this.contentBlock(this.currentMessage(), "thinking", event.index ?? 0);
+        block.text = event.text;
+        block.done = true;
+        return;
+      }
+      case "tool_start": {
+        const message = this.currentMessage();
+        if (this.findTool(event.callId)) return;
+        message.blocks.push({
+          kind: "tool",
+          callId: event.callId,
+          name: event.name,
+          args: event.args ?? {},
+          output: "",
+          status: "running",
+          isError: false,
+          durationMs: null,
+          done: false,
+        });
+        return;
+      }
+      case "tool_update": {
+        const tool = this.findTool(event.callId);
+        if (tool) tool.output = event.output ?? tool.output;
+        return;
+      }
+      case "tool_end": {
+        const tool = this.findTool(event.callId);
+        if (!tool) return;
+        tool.output = event.output ?? tool.output;
+        tool.status = event.isError ? "error" : "ok";
+        tool.isError = !!event.isError;
+        tool.durationMs = event.durationMs ?? null;
+        tool.done = true;
+        return;
+      }
+      case "turn_ended":
+        this.closeBlocks(this.messages.find((m) => m.id === this.currentId));
+        this.currentId = null;
+        return;
+      case "settled":
+        this.closeBlocks(this.messages.find((m) => m.id === this.currentId));
+        this.currentId = null;
+        this.status = "idle";
+        return;
+      case "queue_update":
+        this.queue = {
+          steering: [...(event.steering || [])],
+          followUp: [...(event.followUp || [])],
+        };
+        return;
+      case "notice":
+        this.addNotice(event.level || "info", event.text);
+        return;
+      case "engine_status":
+        if (event.status === "working") this.status = "working";
+        else if (event.status === "error" || event.status === "offline") this.status = "error";
+        else if (event.status === "idle") this.status = "idle";
+        return;
+      case "engine_error":
+        this.status = "error";
+        this.addNotice("error", event.message);
+        return;
+      default:
+        return;
+    }
+  }
+
+  snapshot() {
+    return structuredClone({
+      status: this.status,
+      messages: this.messages,
+      queue: this.queue,
+    });
+  }
+}
+
+export { isBlockDone };

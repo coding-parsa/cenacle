@@ -1,0 +1,131 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { ChatSession } from "../src/core/chat.js";
+
+const session = (now = () => 1000) => new ChatSession({ now });
+
+test("a user message is appended and does not open an assistant message", () => {
+  const s = session();
+  s.addUser("hello");
+  const snap = s.snapshot();
+  assert.equal(snap.messages.length, 1);
+  assert.equal(snap.messages[0].role, "user");
+  assert.equal(snap.messages[0].blocks[0].text, "hello");
+  assert.equal(snap.status, "idle");
+});
+
+test("text deltas accumulate into one block and text_end is authoritative", () => {
+  const s = session();
+  s.addUser("hi");
+  s.apply({ type: "turn_started" });
+  s.apply({ type: "text_delta", index: 0, text: "Hel" });
+  s.apply({ type: "text_delta", index: 0, text: "lo" });
+  s.apply({ type: "text_end", index: 0, text: "Hello!" });
+  const blocks = s.snapshot().messages.at(-1).blocks;
+  assert.equal(blocks.length, 1);
+  assert.equal(blocks[0].kind, "text");
+  assert.equal(blocks[0].text, "Hello!");
+  assert.equal(blocks[0].done, true);
+});
+
+test("thinking and text blocks interleave by content index", () => {
+  const s = session();
+  s.apply({ type: "turn_started" });
+  s.apply({ type: "thinking_delta", index: 0, text: "hmm" });
+  s.apply({ type: "text_delta", index: 1, text: "answer" });
+  s.apply({ type: "thinking_end", index: 0, text: "hmm." });
+  const blocks = s.snapshot().messages.at(-1).blocks;
+  assert.deepEqual(blocks.map((b) => b.kind), ["thinking", "text"]);
+  assert.equal(blocks[0].text, "hmm.");
+  assert.equal(blocks[1].text, "answer");
+});
+
+test("a tool call moves running -> ok with output and duration", () => {
+  const s = session();
+  s.apply({ type: "turn_started" });
+  s.apply({ type: "tool_start", callId: "c1", name: "bash", args: { command: "ls" } });
+  s.apply({ type: "tool_update", callId: "c1", output: "partial" });
+  s.apply({
+    type: "tool_end",
+    callId: "c1",
+    output: "file.txt",
+    isError: false,
+    durationMs: 12,
+  });
+  const tool = s.snapshot().messages.at(-1).blocks[0];
+  assert.equal(tool.kind, "tool");
+  assert.equal(tool.status, "ok");
+  assert.equal(tool.output, "file.txt");
+  assert.equal(tool.durationMs, 12);
+});
+
+test("a failed tool is marked error", () => {
+  const s = session();
+  s.apply({ type: "turn_started" });
+  s.apply({ type: "tool_start", callId: "c1", name: "bash", args: {} });
+  s.apply({ type: "tool_end", callId: "c1", output: "boom", isError: true, durationMs: 3 });
+  assert.equal(s.snapshot().messages.at(-1).blocks[0].status, "error");
+});
+
+test("turn_started means working and settled returns to idle and closes blocks", () => {
+  const s = session();
+  s.apply({ type: "turn_started" });
+  s.apply({ type: "text_delta", index: 0, text: "x" });
+  assert.equal(s.status, "working");
+  s.apply({ type: "settled", aborted: false });
+  assert.equal(s.status, "idle");
+  assert.equal(s.snapshot().messages.at(-1).blocks[0].done, true);
+});
+
+test("a second turn starts a new assistant message", () => {
+  const s = session();
+  s.addUser("one");
+  s.apply({ type: "turn_started" });
+  s.apply({ type: "text_delta", index: 0, text: "a" });
+  s.apply({ type: "settled" });
+  s.addUser("two");
+  s.apply({ type: "turn_started" });
+  s.apply({ type: "text_delta", index: 0, text: "b" });
+  const messages = s.snapshot().messages;
+  assert.deepEqual(messages.map((m) => m.role), ["user", "assistant", "user", "assistant"]);
+});
+
+test("engine_error sets error status and appends a notice", () => {
+  const s = session();
+  s.apply({ type: "engine_error", message: "pi exited" });
+  const snap = s.snapshot();
+  assert.equal(snap.status, "error");
+  assert.equal(snap.messages.at(-1).role, "system");
+  assert.equal(snap.messages.at(-1).blocks[0].text, "pi exited");
+});
+
+test("a notice during an assistant message stays in that message", () => {
+  const s = session();
+  s.apply({ type: "turn_started" });
+  s.apply({ type: "notice", level: "warning", text: "auto-approved: confirm" });
+  const blocks = s.snapshot().messages.at(-1).blocks;
+  assert.equal(blocks.at(-1).kind, "notice");
+  assert.equal(blocks.at(-1).level, "warning");
+});
+
+test("queue updates are visible in the snapshot", () => {
+  const s = session();
+  s.apply({ type: "queue_update", steering: ["a"], followUp: ["b"] });
+  assert.deepEqual(s.snapshot().queue, { steering: ["a"], followUp: ["b"] });
+});
+
+test("a user_message event from history becomes a user message", () => {
+  const s = session();
+  s.apply({ type: "user_message", text: "from disk" });
+  assert.equal(s.snapshot().messages[0].role, "user");
+  assert.equal(s.snapshot().messages[0].blocks[0].text, "from disk");
+});
+
+test("ids are unique and stable across messages", () => {
+  const s = session();
+  s.addUser("a");
+  s.apply({ type: "turn_started" });
+  s.addUser("b");
+  const ids = s.snapshot().messages.map((m) => m.id);
+  assert.equal(new Set(ids).size, ids.length);
+});

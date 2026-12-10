@@ -1,0 +1,68 @@
+// Composition root: the only file that knows every adapter by name.
+// Config is environment only, so the same tree runs on a laptop and under
+// systemd without a config file format to maintain.
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { PiEngine } from "./adapters/pi-engine.js";
+import { createHttpServer } from "./adapters/http-server.js";
+import { ChatService } from "./app/chat-service.js";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const env = process.env;
+const dataDir = env.PIDESK_MINI_DATA || path.join(os.homedir(), ".local", "share", "pidesk-mini");
+const sessionDir = path.join(dataDir, "sessions");
+fs.mkdirSync(sessionDir, { recursive: true });
+
+const engine = new PiEngine({
+  name: env.PIDESK_MINI_NAME || "pidesk-mini",
+  cwd: env.PIDESK_MINI_CWD || os.homedir(),
+  sessionDir,
+  bin: env.PI_BIN || "pi",
+  model: env.PI_MODEL || "",
+  thinking: env.PI_THINKING || "",
+  args: env.PIDESK_MINI_PI_ARGS ? env.PIDESK_MINI_PI_ARGS.split(/\s+/).filter(Boolean) : [],
+  env: { HOME: env.HOME || os.homedir() },
+});
+
+const service = new ChatService({ engine });
+
+let started = false;
+try {
+  await service.start();
+  started = true;
+} catch (err) {
+  // the UI still comes up: it shows the error and the engine keeps retrying
+  service.receive({ type: "engine_error", message: err.message });
+}
+
+if (started) {
+  try {
+    for (const event of await service.history()) service.receive(event);
+  } catch (err) {
+    service.receive({ type: "notice", level: "warning", text: `history unavailable: ${err.message}` });
+  }
+}
+
+const app = createHttpServer({
+  service,
+  webRoot: path.join(here, "web"),
+  host: env.PIDESK_MINI_HOST || "127.0.0.1",
+  port: Number(env.PIDESK_MINI_PORT || 5190),
+});
+await app.start();
+console.log(`pidesk-mini listening on ${app.url} · cwd ${engine.opts.cwd} · data ${dataDir}`);
+
+let shuttingDown = false;
+async function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`pidesk-mini stopping (${signal})`);
+  await app.stop();
+  await service.stop();
+  process.exit(0);
+}
+process.on("SIGINT", () => shutdown("SIGINT"));
+process.on("SIGTERM", () => shutdown("SIGTERM"));

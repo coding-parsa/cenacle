@@ -1,0 +1,64 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { blockView, messageView, statusView, toolSummary, viewModel } from "../src/web/render.js";
+
+test("status view names the three states", () => {
+  assert.equal(statusView("idle").label, "idle");
+  assert.equal(statusView("working").label, "working…");
+  assert.equal(statusView("error").tone, "error");
+});
+
+test("tool summary prefers the real command, then a path, then json", () => {
+  assert.equal(toolSummary("bash", { command: "npm test\nmore" }), "npm test");
+  assert.equal(toolSummary("read", { path: "server/index.js" }), "server/index.js");
+  assert.equal(toolSummary("weird", { a: 1 }), '{"a":1}');
+  assert.equal(toolSummary("weird", {}), "");
+});
+
+test("a running tool says running, a finished one carries its duration", () => {
+  const running = blockView({ kind: "tool", name: "bash", args: {}, status: "running", output: "" });
+  assert.equal(running.statusLabel, "running…");
+  assert.equal(running.open, false);
+  const ok = blockView({ kind: "tool", name: "bash", args: {}, status: "ok", durationMs: 12, output: "x" });
+  assert.equal(ok.statusLabel, "ok · 12ms");
+  assert.equal(ok.output, "x");
+  const failed = blockView({ kind: "tool", name: "bash", args: {}, status: "error", durationMs: 3, output: "boom" });
+  assert.match(failed.statusLabel, /failed/);
+  assert.equal(failed.open, true);
+});
+
+test("thinking is labelled by whether it is done", () => {
+  assert.equal(blockView({ kind: "thinking", text: "x", done: false }).label, "thinking…");
+  assert.equal(blockView({ kind: "thinking", text: "x", done: true }).label, "thinking");
+});
+
+test("text and notice blocks keep their content", () => {
+  assert.deepEqual(blockView({ kind: "text", text: "hi", done: true }), { kind: "text", text: "hi", done: true });
+  assert.deepEqual(blockView({ kind: "notice", level: "error", text: "bad" }), {
+    kind: "notice",
+    level: "error",
+    text: "bad",
+  });
+});
+
+test("a message maps its blocks and keeps role and id", () => {
+  const view = messageView({
+    id: "m1",
+    role: "assistant",
+    blocks: [{ kind: "text", text: "a", done: true }, { kind: "thinking", text: "t", done: true }],
+  });
+  assert.equal(view.id, "m1");
+  assert.equal(view.role, "assistant");
+  assert.deepEqual(view.blocks.map((b) => b.kind), ["text", "thinking"]);
+});
+
+test("the whole view model counts the queue", () => {
+  const view = viewModel({
+    status: "working",
+    messages: [{ id: "m1", role: "user", blocks: [{ kind: "text", text: "hi", done: true }] }],
+    queue: { steering: ["a"], followUp: ["b", "c"] },
+  });
+  assert.equal(view.status.label, "working…");
+  assert.equal(view.messages.length, 1);
+  assert.equal(view.queued, 3);
+});

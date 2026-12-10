@@ -1,0 +1,157 @@
+// A scripted pi RPC child for tests: JSONL in, JSONL out, no model.
+// Env knobs: FAKE_LOG (append every record it sees), FAKE_UI_REQUEST=1,
+// FAKE_CRASH=1, FAKE_HISTORY=1. Arg knob: --exit-after-start.
+import fs from "node:fs";
+
+const args = process.argv.slice(2);
+const logPath = process.env.FAKE_LOG || "";
+const log = (record) => {
+  if (logPath) fs.appendFileSync(logPath, `${JSON.stringify(record)}\n`);
+};
+log({ spawn: true, pid: process.pid, args });
+
+const out = (record) => process.stdout.write(`${JSON.stringify(record)}\n`);
+const textResult = (text) => ({ content: [{ type: "text", text }], details: {} });
+
+let buffer = "";
+let streaming = false;
+let runTimer = null;
+
+function respond(cmd, data, success = true, error) {
+  const record = { type: "response", id: cmd.id, command: cmd.type, success };
+  if (success) record.data = data;
+  else record.error = error;
+  out(record);
+}
+
+function historyMessages() {
+  return [
+    { role: "user", content: "old question", timestamp: 1 },
+    {
+      role: "assistant",
+      content: [
+        { type: "thinking", thinking: "pondering" },
+        { type: "text", text: "old answer" },
+        { type: "toolCall", id: "h1", name: "bash", arguments: { command: "pwd" } },
+      ],
+      timestamp: 2,
+    },
+    {
+      role: "toolResult",
+      toolCallId: "h1",
+      toolName: "bash",
+      content: [{ type: "text", text: "/home" }],
+      isError: false,
+      timestamp: 3,
+    },
+  ];
+}
+
+function runTurn() {
+  streaming = true;
+  out({ type: "agent_start" });
+  out({ type: "turn_start" });
+  runTimer = setTimeout(() => {
+    runTimer = null;
+    if (process.env.FAKE_ERROR === "1") {
+      out({
+        type: "message_end",
+        message: { role: "assistant", content: [], stopReason: "error", errorMessage: "429: quota reached" },
+      });
+      out({ type: "agent_end", messages: [], willRetry: false });
+      out({ type: "agent_settled", aborted: false });
+      streaming = false;
+      return;
+    }
+    out({
+      type: "message_update",
+      assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "Hel" },
+    });
+    out({
+      type: "message_update",
+      assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "lo\u2028world" },
+    });
+    out({
+      type: "message_update",
+      assistantMessageEvent: { type: "text_end", contentIndex: 0, content: "Hello\u2028world" },
+    });
+    out({ type: "tool_execution_start", toolCallId: "c1", toolName: "bash", args: { command: "ls" } });
+    out({
+      type: "tool_execution_update",
+      toolCallId: "c1",
+      toolName: "bash",
+      partialResult: textResult("par"),
+    });
+    out({
+      type: "tool_execution_end",
+      toolCallId: "c1",
+      toolName: "bash",
+      result: textResult("file.txt"),
+      isError: false,
+      durationMs: 7,
+    });
+    out({ type: "turn_end", message: {}, toolResults: [] });
+    out({ type: "agent_end", messages: [], willRetry: false });
+    out({ type: "agent_settled", aborted: false });
+    streaming = false;
+    if (process.env.FAKE_CRASH === "1") process.exit(3);
+  }, 20);
+}
+
+function handle(cmd) {
+  if (cmd.type === "get_state") {
+    respond(cmd, {
+      sessionFile: process.env.FAKE_SESSION_FILE || "/tmp/fake-session.jsonl",
+      sessionId: "s1",
+      isStreaming: streaming,
+      messageCount: 0,
+    });
+    if (args.includes("--exit-after-start")) setTimeout(() => process.exit(3), 5);
+    if (process.env.FAKE_UI_REQUEST === "1") {
+      out({ type: "extension_ui_request", id: "e1", method: "confirm", title: "Run it?" });
+    }
+    return;
+  }
+  if (cmd.type === "get_messages") {
+    respond(cmd, { messages: historyMessages() });
+    return;
+  }
+  if (cmd.type === "abort") {
+    if (runTimer) {
+      clearTimeout(runTimer);
+      runTimer = null;
+    }
+    streaming = false;
+    out({ type: "agent_settled", aborted: true });
+    respond(cmd, {});
+    return;
+  }
+  if (cmd.type === "prompt") {
+    if (streaming && !cmd.streamingBehavior) {
+      respond(cmd, null, false, "agent is busy");
+      return;
+    }
+    respond(cmd, { disposition: streaming ? "queued" : "started" });
+    if (streaming) return;
+    runTurn();
+  }
+}
+
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\n")) >= 0) {
+    const line = buffer.slice(0, index);
+    buffer = buffer.slice(index + 1);
+    if (!line.trim()) continue;
+    let cmd;
+    try {
+      cmd = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    log({ cmd });
+    handle(cmd);
+  }
+});

@@ -1,0 +1,217 @@
+import test, { afterEach } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { PiEngine, createJsonlReader, mapHistory, newestSession } from "../src/adapters/pi-engine.js";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const fake = path.join(here, "fixtures", "fake-pi.js");
+
+function tempDir() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), "pidesk-mini-"));
+}
+
+function readLog(file) {
+  if (!fs.existsSync(file)) return [];
+  return fs
+    .readFileSync(file, "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+}
+
+const engines = [];
+afterEach(async () => {
+  while (engines.length) await engines.pop().stop();
+});
+
+function makeEngine({ env = {}, args = [], restartDelayMs = 20 } = {}) {
+  const dir = tempDir();
+  const log = path.join(dir, "fake.log");
+  const engine = new PiEngine({
+    name: "test",
+    cwd: dir,
+    sessionDir: path.join(dir, "sessions"),
+    bin: process.execPath,
+    binArgs: [fake, ...args],
+    env: { FAKE_LOG: log, ...env },
+    restartDelayMs,
+    requestTimeoutMs: 2000,
+  });
+  fs.mkdirSync(path.join(dir, "sessions"), { recursive: true });
+  engines.push(engine);
+  return { engine, dir, log };
+}
+
+async function waitForLog(file, predicate, ms = 2000) {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    const hit = readLog(file).find(predicate);
+    if (hit) return hit;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error("timed out waiting for the fake log");
+}
+
+function waitFor(engine, predicate, ms = 3000) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      off();
+      reject(new Error("timed out waiting for event"));
+    }, ms);
+    const off = engine.onEvent((event) => {
+      if (!predicate(event)) return;
+      clearTimeout(timer);
+      off();
+      resolve(event);
+    });
+  });
+}
+
+test("jsonl reader splits only on LF, strips CR, keeps U+2028 and split utf-8", () => {
+  const records = [];
+  const read = createJsonlReader((record) => records.push(record));
+  const payload = Buffer.from(`${JSON.stringify({ type: "a", text: "سلام\u2028x" })}\r\n`);
+  const cut = 1; // inside the first multi-byte character
+  read(payload.subarray(0, cut));
+  read(payload.subarray(cut));
+  read(Buffer.from(`${JSON.stringify({ type: "b" })}\n`));
+  assert.equal(records.length, 2);
+  assert.equal(records[0].text, "سلام\u2028x");
+  assert.equal(records[1].type, "b");
+});
+
+test("newestSession finds the newest .jsonl and ignores the rest", () => {
+  const dir = tempDir();
+  assert.equal(newestSession(dir), null);
+  fs.writeFileSync(path.join(dir, "old.jsonl"), "{}");
+  fs.writeFileSync(path.join(dir, "notes.txt"), "x");
+  const newer = path.join(dir, "new.jsonl");
+  fs.writeFileSync(newer, "{}");
+  const past = new Date(Date.now() - 60_000);
+  fs.utimesSync(path.join(dir, "old.jsonl"), past, past);
+  assert.equal(newestSession(dir), newer);
+});
+
+test("start handshakes with get_state", async () => {
+  const { engine, log } = makeEngine();
+  const state = await engine.start();
+  assert.equal(state.sessionId, "s1");
+  const cmds = readLog(log).filter((entry) => entry.cmd).map((entry) => entry.cmd.type);
+  assert.ok(cmds.includes("get_state"));
+  await engine.stop();
+});
+
+test("a prompt streams text, thinking and tool events as domain events", async () => {
+  const { engine } = makeEngine();
+  const events = [];
+  engine.onEvent((event) => events.push(event));
+  await engine.start();
+  const settled = waitFor(engine, (event) => event.type === "settled");
+  const result = await engine.prompt("hello");
+  assert.deepEqual(result, { disposition: "started" });
+  await settled;
+  const types = events.map((event) => event.type);
+  for (const wanted of ["turn_started", "text_delta", "text_end", "tool_start", "tool_update", "tool_end", "turn_ended", "settled"]) {
+    assert.ok(types.includes(wanted), `missing ${wanted}`);
+  }
+  assert.equal(events.filter((e) => e.type === "text_delta").map((e) => e.text).join(""), "Hello\u2028world");
+  const toolEnd = events.find((event) => event.type === "tool_end");
+  assert.equal(toolEnd.output, "file.txt");
+  assert.equal(toolEnd.durationMs, 7);
+  await engine.stop();
+});
+
+test("a prompt while streaming is queued as followUp", async () => {
+  const { engine, log } = makeEngine();
+  await engine.start();
+  const settled = waitFor(engine, (event) => event.type === "settled");
+  await engine.prompt("one");
+  const second = await engine.prompt("two");
+  assert.equal(second.disposition, "queued");
+  await settled;
+  const queued = await waitForLog(log, (entry) => entry.cmd && entry.cmd.type === "prompt" && entry.cmd.streamingBehavior);
+  assert.equal(queued.cmd.streamingBehavior, "followUp");
+  await engine.stop();
+});
+
+test("abort settles the running turn", async () => {
+  const { engine } = makeEngine();
+  await engine.start();
+  const settled = waitFor(engine, (event) => event.type === "settled");
+  await engine.prompt("long");
+  await engine.abort();
+  const event = await settled;
+  assert.equal(event.aborted, true);
+  await engine.stop();
+});
+
+test("extension dialogs are auto-answered and surfaced as a notice", async () => {
+  const { engine, log } = makeEngine({ env: { FAKE_UI_REQUEST: "1" } });
+  const notice = waitFor(engine, (event) => event.type === "notice");
+  await engine.start();
+  const event = await notice;
+  assert.equal(event.level, "warning");
+  const answer = await waitForLog(log, (entry) => entry.cmd && entry.cmd.type === "extension_ui_response");
+  assert.equal(answer.cmd.confirmed, true);
+  await engine.stop();
+});
+
+test("an unexpected exit emits engine_error and restarts with backoff", async () => {
+  const { engine, log } = makeEngine({ args: ["--exit-after-start"] });
+  const error = waitFor(engine, (event) => event.type === "engine_error", 5000);
+  await engine.start();
+  await error;
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const spawns = readLog(log).filter((entry) => entry.spawn);
+  assert.ok(spawns.length >= 2, `expected a restart, saw ${spawns.length} spawns`);
+  await engine.stop();
+  const afterStop = readLog(log).filter((entry) => entry.spawn).length;
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  assert.equal(readLog(log).filter((entry) => entry.spawn).length, afterStop);
+});
+
+test("a model error is surfaced as a notice, never silence", async () => {
+  const { engine } = makeEngine({ env: { FAKE_ERROR: "1" } });
+  await engine.start();
+  const notice = waitFor(engine, (event) => event.type === "notice");
+  await engine.prompt("x");
+  const event = await notice;
+  assert.equal(event.level, "error");
+  assert.match(event.text, /429/);
+});
+
+test("history maps pi messages back into domain events", async () => {
+  const { engine } = makeEngine();
+  await engine.start();
+  const events = await engine.history();
+  const types = events.map((event) => event.type);
+  assert.deepEqual(types.slice(0, 2), ["user_message", "turn_started"]);
+  assert.ok(types.includes("thinking_end"));
+  assert.ok(types.includes("text_end"));
+  assert.ok(types.includes("tool_start"));
+  assert.ok(types.includes("tool_end"));
+  assert.equal(types.at(-1), "settled");
+  await engine.stop();
+});
+
+test("mapHistory keeps a model error visible", () => {
+  const events = mapHistory([
+    { role: "assistant", content: [], stopReason: "error", errorMessage: "429: quota" },
+  ]);
+  assert.ok(events.some((event) => event.type === "notice" && /429/.test(event.text)));
+});
+
+test("mapHistory pairs a tool result with its call", () => {
+  const events = mapHistory([
+    { role: "assistant", content: [{ type: "toolCall", id: "t1", name: "bash", arguments: {} }] },
+    { role: "toolResult", toolCallId: "t1", content: [{ type: "text", text: "ok" }], isError: false },
+  ]);
+  const start = events.find((event) => event.type === "tool_start");
+  const end = events.find((event) => event.type === "tool_end");
+  assert.equal(start.callId, "t1");
+  assert.equal(end.callId, "t1");
+  assert.equal(end.output, "ok");
+});

@@ -1,0 +1,27 @@
+// Ports: the shapes the app layer depends on. Types only, no behavior, so the
+// core can be read without a single import of pi, HTTP or the filesystem.
+
+/**
+ * @typedef {Object} EngineState
+ * @property {string|null} sessionFile
+ * @property {string|null} [sessionId]
+ * @property {object|null} [model]
+ */
+
+/**
+ * @typedef {Object} PromptResult
+ * @property {"started"|"queued"|"handled"} disposition
+ */
+
+/**
+ * The agent engine port. One implementation today: adapters/pi-engine.js.
+ * @typedef {Object} AgentEngine
+ * @property {() => Promise<EngineState>} start
+ * @property {(text: string) => Promise<PromptResult>} prompt
+ * @property {() => Promise<void>} abort
+ * @property {() => Promise<Array<object>>} history
+ * @property {(listener: (event: object) => void) => (() => void)} onEvent
+ * @property {() => Promise<void>} stop
+ */
+
+export {};
