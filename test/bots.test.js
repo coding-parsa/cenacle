@@ -185,6 +185,13 @@ test("adding a bot at a path that is a file fails clearly and registers nothing"
   assert.equal(store.listBots().length, 0);
 });
 
+test("a bot cannot claim the allowed root itself or any ancestor of harness data", async () => {
+  const root = tempRoot();
+  const { service } = makeService(root);
+  await assert.rejects(() => service.addBot({ name: "r", path: root }), /ancestor|contains|root/i);
+  await assert.rejects(() => service.addBot({ name: "s", path: path.join(root, "sessions") }), /ancestor|contains|root/i);
+});
+
 test("prepareRepo on an existing repo is a no-op", async () => {
   const root = tempRoot();
   const dir = path.join(root, "repo");

@@ -124,6 +124,10 @@ export class BotService {
 
   async addBot({ name, path: botPath, identity = "" }) {
     const resolved = this.assertAllowed(botPath);
+    const harnessData = [this.sessionRoot, path.dirname(this.store.file)];
+    if (harnessData.some((p) => resolved === p || p.startsWith(`${resolved}/`))) {
+      throw new BotError(`bot path is an ancestor of harness data (roots and data dirs cannot be claimed): ${resolved}`);
+    }
     if (fs.existsSync(resolved) && !fs.statSync(resolved).isDirectory()) {
       throw new BotError(`bot path is not a directory: ${resolved}`);
     }

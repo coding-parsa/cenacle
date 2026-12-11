@@ -334,7 +334,7 @@ test("switchSession resets the transcript and replays the target history", async
   assert.deepEqual(result, { cancelled: false });
   const texts = service.snapshot().messages.flatMap((m) => m.blocks.map((b) => b.text));
   assert.deepEqual(texts, ["from alpha session"]);
-  assert.deepEqual(service.listSessions(), [{ file: "/tmp/s.jsonl", id: "s1", name: "Alpha", messages: 3 }]);
+  assert.deepEqual(await service.listSessions(), [{ file: "/tmp/s.jsonl", id: "s1", name: "Alpha", messages: 3 }]);
 });
 
 test("newSession and switchSession refuse while a turn is running", async () => {

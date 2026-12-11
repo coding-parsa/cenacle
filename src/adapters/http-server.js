@@ -245,7 +245,7 @@ export function createHttpServer({
     }
     if (pathname === "/api/sessions") {
       if (req.method !== "GET") return methodNotAllowed(res, "GET");
-      return sendJson(res, 200, { sessions: service.listSessions() });
+      return sendJson(res, 200, { sessions: await service.listSessions() });
     }
     const busyCard = () =>
       board?.listCards().find((c) => c.status === "running" || c.status === "review") || null;

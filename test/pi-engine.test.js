@@ -178,7 +178,7 @@ test("listSessions reads headers/names/counts and switch_session resets history"
   };
   write("aaa", "Alpha work", 3);
   write("bbb", null, 1);
-  const list = engine.listSessions();
+  const list = await engine.listSessions();
   assert.equal(list.length, 2);
   assert.equal(list.find((s) => s.id === "aaa").name, "Alpha work");
   assert.equal(list.find((s) => s.id === "aaa").messages, 3);
@@ -207,6 +207,20 @@ test("a missing pi binary fails the handshake fast instead of timing out", async
 test("switchSession refuses non-session files before asking pi", async () => {
   const { engine, dir } = makeEngine();
   await assert.rejects(() => engine.switchSession(path.join(dir, "sessions", "notes.txt")), /session file/);
+});
+
+test("listSessions handles a large session file without loading it whole", async () => {
+  const { engine, dir } = makeEngine();
+  const sessionsDir = path.join(dir, "sessions");
+  const lines = [
+    JSON.stringify({ type: "session", version: 3, id: "big", timestamp: "2026-01-01T00:00:00Z", cwd: dir }),
+    JSON.stringify({ type: "session_info", id: "i", parentId: null, timestamp: "2026-01-01T00:00:00Z", name: "Big" }),
+    ...Array.from({ length: 3000 }, () => JSON.stringify({ type: "message", id: "m", parentId: null, timestamp: "2026-01-01T00:00:00Z", message: { role: "user", content: "x".repeat(200) } })),
+  ];
+  fs.writeFileSync(path.join(sessionsDir, "big.jsonl"), lines.join("\n") + "\n");
+  const list = await engine.listSessions();
+  assert.equal(list.find((s) => s.id === "big").messages, 3000);
+  assert.equal(list.find((s) => s.id === "big").name, "Big");
 });
 
 test("an extension path is passed to pi at spawn", async () => {

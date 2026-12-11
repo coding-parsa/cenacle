@@ -54,7 +54,11 @@ export default function docsTools(pi) {
       const file = path.join(dir, "CONTEXT.md");
       if (!fs.existsSync(file)) return result(`no CONTEXT.md in ${params.path} yet`);
       try {
-        return result(fs.readFileSync(file, "utf8"));
+        const content = fs.readFileSync(file, "utf8");
+        if (content.length > MAX_CONTENT_CHARS) {
+          return result(`${content.slice(0, MAX_CONTENT_CHARS)}…[truncated]`);
+        }
+        return result(content);
       } catch (err) {
         return result(`docs_read failed: ${err.message}`);
       }

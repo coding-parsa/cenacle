@@ -109,6 +109,19 @@ test("writing docs onto an existing file path returns an error result, not a thr
   }
 });
 
+test("docs_read truncates an oversized CONTEXT.md instead of dumping it whole", async () => {
+  const { dir, tools, restore } = setup();
+  try {
+    fs.mkdirSync(path.join(dir, "src/big"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "src/big/CONTEXT.md"), `# big\n\n${"rule ".repeat(100_000)}`);
+    const read = await tools.get("docs_read").execute("c1", { path: "src/big" });
+    assert.ok(textOf(read).length < 300_000, `read returned ${textOf(read).length} chars`);
+    assert.match(textOf(read), /truncated/);
+  } finally {
+    restore();
+  }
+});
+
 test("reading a folder without CONTEXT.md says so clearly", async () => {
   const { tools, restore } = setup();
   try {

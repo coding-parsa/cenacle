@@ -290,8 +290,8 @@ export class PiEngine {
     if ("sessionId" in state) this.selection.sessionId = state.sessionId || null;
   }
 
-  /** Sessions on disk in the session dir, newest first, with display names. */
-  listSessions() {
+  /** Sessions on disk in the session dir, newest first, with display names. Streamed: huge session files never sit whole in memory. */
+  async listSessions() {
     const dir = this.opts.sessionDir;
     if (!dir) return [];
     let names = [];
@@ -305,27 +305,43 @@ export class PiEngine {
       const file = path.join(dir, name);
       try {
         const stat = fs.statSync(file);
-        const lines = fs.readFileSync(file, "utf8").split("\n").filter(Boolean);
-        let id = null;
-        let displayName = null;
-        let messages = 0;
-        for (const line of lines) {
-          let entry;
-          try {
-            entry = JSON.parse(line);
-          } catch {
-            continue;
-          }
-          if (entry.type === "session") id = entry.id || id;
-          else if (entry.type === "session_info") displayName = entry.name || displayName;
-          else if (entry.type === "message") messages += 1;
-        }
-        sessions.push({ file, id, name: displayName, messages, mtime: stat.mtimeMs });
+        const meta = await this.readSessionMeta(file);
+        sessions.push({ file, id: meta.id, name: meta.name, messages: meta.messages, mtime: stat.mtimeMs });
       } catch {
         // an unreadable session file is skipped, never fatal to the list
       }
     }
     return sessions.sort((a, b) => b.mtime - a.mtime);
+  }
+
+  async readSessionMeta(file) {
+    const decoder = new StringDecoder("utf8");
+    let buffer = "";
+    let id = null;
+    let displayName = null;
+    let messages = 0;
+    const consume = (line) => {
+      if (!line.trim()) return;
+      let entry;
+      try {
+        entry = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (entry.type === "session") id = entry.id || id;
+      else if (entry.type === "session_info") displayName = entry.name || displayName;
+      else if (entry.type === "message") messages += 1;
+    };
+    for await (const chunk of fs.createReadStream(file)) {
+      buffer += decoder.write(chunk);
+      let at;
+      while ((at = buffer.indexOf("\n")) >= 0) {
+        consume(buffer.slice(0, at).replace(/\r$/, ""));
+        buffer = buffer.slice(at + 1);
+      }
+    }
+    consume(buffer);
+    return { id, name: displayName, messages };
   }
 
   async switchSession(file) {

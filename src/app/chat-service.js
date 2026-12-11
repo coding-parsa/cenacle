@@ -251,8 +251,8 @@ export class ChatService {
     });
   }
 
-  listSessions() {
-    return this.engine.listSessions ? this.engine.listSessions() : [];
+  async listSessions() {
+    return this.engine.listSessions ? await this.engine.listSessions() : [];
   }
 
   assertIdle(action) {
