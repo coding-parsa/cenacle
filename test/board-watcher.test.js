@@ -104,6 +104,16 @@ test("bookkeeping updates (wakeReports) do not re-trigger a wake for the same fa
   assert.deepEqual(watcher.scan(), []);
 });
 
+test("a card swept at startup (server restarted) is still reported once, not swallowed", async () => {
+  const { board, a } = await setup();
+  await board.setStatus(a.id, "running");
+  await board.setStatus(a.id, "blocked", { failReason: "server restarted during run" });
+  const watcher = new BoardWatcher({ board });
+  watcher.markInitial();
+  assert.deepEqual(watcher.scan().map((c) => c.id), [a.id]);
+  assert.deepEqual(watcher.scan(), []);
+});
+
 test("a requeued-then-remerged card is reported again (new updatedAt)", async () => {
   const { board, a } = await setup();
   const watcher = new BoardWatcher({ board });

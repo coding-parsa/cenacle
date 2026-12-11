@@ -32,9 +32,11 @@ export class BoardWatcher {
   markInitial() {
     for (const card of this.board.listCards()) {
       if (card.wakeReports) this.counts.set(card.id, card.wakeReports);
-      if (TERMINAL.has(card.status)) {
-        this.seen.set(card.id, keyOf(card));
-      }
+      if (!TERMINAL.has(card.status)) continue;
+      // A card swept to blocked by a server restart is news the director
+      // has not heard yet — leave it unreported so the first scan wakes.
+      if (card.status === "blocked" && /server restarted/.test(card.failReason || "")) continue;
+      this.seen.set(card.id, keyOf(card));
     }
   }
 

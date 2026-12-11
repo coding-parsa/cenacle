@@ -77,7 +77,7 @@ export default function directorTools(pi) {
       "Run one queued card to completion (worker + merge) and wait for its terminal status. Returns merged, failed or blocked with the reason.",
     parameters: {
       type: "object",
-      properties: { id: { type: "string" } },
+      properties: { id: { type: "string" }, wait: { type: "boolean" } },
       required: ["id"],
       additionalProperties: false,
     },
@@ -85,6 +85,9 @@ export default function directorTools(pi) {
       const started = await call(`/api/board/cards/${encodeURIComponent(params.id)}/run`, { method: "POST" });
       if (started.status !== 202) {
         return result(`run refused (HTTP ${started.status}): ${started.body.error || ""}`);
+      }
+      if (params.wait === false) {
+        return result(`started ${params.id} — it runs in the background; you will be woken via a board update when it finishes. End your turn now.`);
       }
       const deadline = Date.now() + runTimeoutMs();
       let consecutiveFailures = 0;
@@ -137,7 +140,7 @@ export default function directorTools(pi) {
       "Start several independent cards at once (the scheduler runs them in parallel-dialogue worktrees) and wait until every one reaches a terminal status. Prefer this over board_run_card when cards do not depend on each other.",
     parameters: {
       type: "object",
-      properties: { ids: { type: "array", items: { type: "string" } } },
+      properties: { ids: { type: "array", items: { type: "string" } }, wait: { type: "boolean" } },
       required: ["ids"],
       additionalProperties: false,
     },
@@ -153,6 +156,11 @@ export default function directorTools(pi) {
         } else {
           pending.add(id);
         }
+      }
+      if (params.wait === false) {
+        return result(
+          [...lines, ...[...pending].map((id) => `started ${id}`), "They run in parallel in the background; you will be woken via board updates as each finishes. End your turn now."].join("\n"),
+        );
       }
       const deadline = Date.now() + runTimeoutMs();
       let failures = 0;

@@ -129,7 +129,12 @@ export class WorkerRunner {
         ...findings.map((f) => `- [${f.key}] ${f.detail || ""}`),
       );
     }
-    lines.push("Make the change, run the project's tests if there are any, then reply with a short report.");
+    if (card.deliverable === "report") {
+      lines.push("Your deliverable is the report text itself — no commits needed. Keep it complete rather than long: finish every sentence and table row you start, and stop with a closing summary line.");
+    }
+    lines.push(
+      "If your change touches code, run the tests relevant to your scope (not the whole project suite unless your scope is the whole repo). Then reply with a short report.",
+    );
     return lines.join("\n");
   }
 

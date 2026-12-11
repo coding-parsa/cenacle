@@ -151,6 +151,30 @@ test("run_many treats a card that never appears as refused, not a 15-minute wait
   assert.match(textOf(result), /t9/);
 });
 
+test("run_card with wait=false starts and returns immediately, no polling", async () => {
+  let polls = 0;
+  const { tools } = setup(async (url) => {
+    if (String(url).endsWith("/run")) return jsonResponse(202, { started: "t1" });
+    polls += 1;
+    return jsonResponse(200, { cards: [{ id: "t1", status: "running" }] });
+  });
+  const result = await tools.get("board_run_card").execute("c1", { id: "t1", wait: false });
+  assert.match(textOf(result), /started t1/);
+  assert.equal(polls, 0);
+});
+
+test("run_many with wait=false starts all and returns without polling", async () => {
+  let polls = 0;
+  const { tools } = setup(async (url) => {
+    if (String(url).endsWith("/run")) return jsonResponse(202, {});
+    polls += 1;
+    return jsonResponse(200, { cards: [] });
+  });
+  const result = await tools.get("board_run_many").execute("c1", { ids: ["t1", "t2"], wait: false });
+  assert.match(textOf(result), /started t1/);
+  assert.equal(polls, 0);
+});
+
 test("a missing card is an error result, not a throw", async () => {
   const { tools } = setup(async () => jsonResponse(404, { error: "card not found: t9" }));
   const result = await tools.get("board_run_card").execute("c1", { id: "t9" });
