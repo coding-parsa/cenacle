@@ -82,6 +82,7 @@ export class BotService {
     this.engineFactory = engineFactory;
     this.timeoutMs = timeoutMs;
     this.engines = new Map();
+    this.sendChains = new Map();
   }
 
   assertAllowed(rawPath) {
@@ -158,6 +159,18 @@ export class BotService {
 
   async send(idOrName, message) {
     const bot = this.store.getBot(idOrName);
+    if (!fs.existsSync(bot.path)) {
+      throw new BotError(`bot folder is missing: ${bot.path}`);
+    }
+    // One in-flight exchange per bot: settled events are broadcast, so two
+    // concurrent sends would resolve each other with the wrong reply.
+    const previous = this.sendChains.get(bot.id) || Promise.resolve();
+    const run = previous.then(() => this.exchange(bot, message));
+    this.sendChains.set(bot.id, run.catch(() => {}));
+    return run;
+  }
+
+  async exchange(bot, message) {
     const engine = this.engineFor(bot);
     let lastText = "";
     let settle;

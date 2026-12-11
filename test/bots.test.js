@@ -123,6 +123,49 @@ test("a bot without explicit identity gets a director-of-its-repo default", asyn
   assert.equal(engines[0].opts.botId, bot.id);
 });
 
+test("concurrent sends to one bot are serialized and replies do not cross", async () => {
+  const root = tempRoot();
+  const slow = {
+    listeners: new Set(),
+    onEvent(fn) {
+      this.listeners.add(fn);
+      return () => this.listeners.delete(fn);
+    },
+    emit(e) {
+      for (const fn of this.listeners) fn(e);
+    },
+    async start() {
+      return {};
+    },
+    async prompt(text) {
+      await new Promise((r) => setTimeout(r, 30));
+      this.emit({ type: "text_end", index: 0, text: `re:${text}` });
+      this.emit({ type: "settled", aborted: false });
+      return { disposition: "started" };
+    },
+    async stop() {},
+  };
+  const store = new BotStore({ file: path.join(root, "bots.json") });
+  const service = new BotService({
+    store,
+    allowedRoots: [root],
+    sessionRoot: path.join(root, "sessions"),
+    engineFactory: () => slow,
+  });
+  const bot = await service.addBot({ name: "a", path: path.join(root, "a") });
+  const [r1, r2] = await Promise.all([service.send(bot.id, "one"), service.send(bot.id, "two")]);
+  assert.equal(r1, "re:one");
+  assert.equal(r2, "re:two");
+});
+
+test("send to a bot whose folder was deleted fails immediately with a clear error", async () => {
+  const root = tempRoot();
+  const { service } = makeService(root);
+  const bot = await service.addBot({ name: "gone", path: path.join(root, "gone") });
+  fs.rmSync(bot.path, { recursive: true, force: true });
+  await assert.rejects(() => service.send(bot.id, "hi"), /folder|path|missing|exist/i);
+});
+
 test("prepareRepo on an existing repo is a no-op", async () => {
   const root = tempRoot();
   const dir = path.join(root, "repo");
