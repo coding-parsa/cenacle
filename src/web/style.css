@@ -12,6 +12,20 @@
 
 * { box-sizing: border-box; }
 
+/* hairline dark scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #1a2027 transparent;
+}
+::-webkit-scrollbar { width: 4px; height: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: #1a2027;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover { background: #232b34; }
+::-webkit-scrollbar-corner { background: transparent; }
+
 html, body {
   height: 100%;
   margin: 0;
