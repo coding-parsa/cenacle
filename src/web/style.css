@@ -215,22 +215,6 @@ button:hover { border-color: var(--accent); }
 .card-scope, .card-branch { color: var(--dim); margin-top: 2px; }
 .card-fail { color: var(--err); margin-top: 2px; }
 .card-empty { color: var(--dim); }
-#director-form { display: flex; gap: 6px; margin-top: 10px; align-items: flex-start; }
-#director-input {
-  flex: 1;
-  resize: vertical;
-  background: var(--panel);
-  color: var(--text);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 4px 8px;
-  font: inherit;
-  font-size: 12px;
-}
-#director-log { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
-.director-msg { white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: plaintext; }
-.director-msg.user { color: var(--dim); }
-.director-msg.user::before { content: "you: "; color: var(--accent); }
 
 .queue {
   border-top: 1px solid var(--line);
