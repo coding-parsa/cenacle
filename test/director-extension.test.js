@@ -49,7 +49,7 @@ test("create_card posts to the board API and returns the card id", async () => {
   assert.match(textOf(result), /t7/);
 });
 
-test("run_card polls until the card reaches a terminal status", async () => {
+test("run_card returns started immediately and never polls", async () => {
   let polls = 0;
   const { tools } = setup(async (url) => {
     if (String(url).endsWith("/run")) return jsonResponse(202, { started: "t1" });
@@ -57,19 +57,18 @@ test("run_card polls until the card reaches a terminal status", async () => {
     const statuses = ["running", "review", "merged"];
     return jsonResponse(200, { cards: [{ id: "t1", status: statuses[Math.min(polls - 1, 2)] }] });
   });
-  const result = await tools.get("board_run_card").execute("c1", { id: "t1", wait: true });
-  assert.match(textOf(result), /merged/);
-  assert.ok(polls >= 3);
+  const result = await tools.get("board_run_card").execute("c1", { id: "t1" });
+  assert.match(textOf(result), /started t1/);
+  assert.equal(polls, 0);
 });
 
-test("run_card reports failure instead of hanging forever", async () => {
+test("run_card failure arrives via wake later, the tool itself only starts", async () => {
   const { tools } = setup(async (url) => {
     if (String(url).endsWith("/run")) return jsonResponse(202, { started: "t1" });
     return jsonResponse(200, { cards: [{ id: "t1", status: "failed", failReason: "boom" }] });
   });
-  const result = await tools.get("board_run_card").execute("c1", { id: "t1", wait: true });
-  assert.match(textOf(result), /failed/);
-  assert.match(textOf(result), /boom/);
+  const result = await tools.get("board_run_card").execute("c1", { id: "t1" });
+  assert.match(textOf(result), /started t1/);
 });
 
 test("a dead board API returns an error result instead of throwing", async () => {
@@ -82,7 +81,7 @@ test("a dead board API returns an error result instead of throwing", async () =>
   assert.match(textOf(ran), /ECONNREFUSED|unavailable/i);
 });
 
-test("run_card stops polling when the board API dies mid-run", async () => {
+test("run_card never polls, so a dead board API mid-run cannot hang it", async () => {
   process.env.PIDESK_MINI_DIRECTOR_POLL_MS = "10";
   let calls = 0;
   const { tools } = setup(async (url) => {
@@ -90,12 +89,12 @@ test("run_card stops polling when the board API dies mid-run", async () => {
     if (String(url).endsWith("/run")) return jsonResponse(202, { started: "t1" });
     throw new Error("ECONNREFUSED");
   });
-  const result = await tools.get("board_run_card").execute("c1", { id: "t1", wait: true });
-  assert.match(textOf(result), /unavailable|ECONNREFUSED/i);
-  assert.ok(calls < 20, `polled ${calls} times before giving up`);
+  const result = await tools.get("board_run_card").execute("c1", { id: "t1" });
+  assert.match(textOf(result), /started t1/);
+  assert.equal(calls, 1); // only the /run POST, never a poll
 });
 
-test("run_many starts all cards and waits for every terminal status", async () => {
+test("run_many starts all cards and returns immediately", async () => {
   const started = [];
   let polls = 0;
   const { tools } = setup(async (url, init) => {
@@ -114,10 +113,11 @@ test("run_many starts all cards and waits for every terminal status", async () =
     });
   });
   process.env.PIDESK_MINI_DIRECTOR_POLL_MS = "5";
-  const result = await tools.get("board_run_many").execute("c1", { ids: ["t1", "t2"], wait: true });
+  const result = await tools.get("board_run_many").execute("c1", { ids: ["t1", "t2"] });
   assert.deepEqual(started.sort(), ["t1", "t2"]);
-  assert.match(textOf(result), /t1.*merged/);
-  assert.match(textOf(result), /t2.*merged/);
+  assert.match(textOf(result), /started t1/);
+  assert.match(textOf(result), /started t2/);
+  assert.equal(polls, 0);
 });
 
 test("run_many with no ids answers immediately instead of polling", async () => {

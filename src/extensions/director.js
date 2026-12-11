@@ -3,8 +3,6 @@
 // source of truth; this file only translates tool calls into HTTP calls.
 
 const baseUrl = process.env.PIDESK_MINI_HTTP || `http://127.0.0.1:${process.env.PIDESK_MINI_PORT || 5190}`;
-const pollMs = () => Number(process.env.PIDESK_MINI_DIRECTOR_POLL_MS || 2000);
-const runTimeoutMs = () => Number(process.env.PIDESK_MINI_DIRECTOR_TIMEOUT_MS || 15 * 60_000);
 
 const result = (text) => ({ content: [{ type: "text", text }], details: {} });
 
@@ -74,10 +72,10 @@ export default function directorTools(pi) {
     name: "board_run_card",
     label: "Run board card",
     description:
-      "Run one queued card to completion (worker + merge) and wait for its terminal status. Returns merged, failed or blocked with the reason.",
+      "Start one queued card in the background (worker + merge) and return immediately. You will be woken via a board update when it finishes.",
     parameters: {
       type: "object",
-      properties: { id: { type: "string" }, wait: { type: "boolean" } },
+      properties: { id: { type: "string" } },
       required: ["id"],
       additionalProperties: false,
     },
@@ -86,50 +84,7 @@ export default function directorTools(pi) {
       if (started.status !== 202) {
         return result(`run refused (HTTP ${started.status}): ${started.body.error || ""}`);
       }
-      if (params.wait !== true) {
-        return result(`started ${params.id} — it runs in the background; you will be woken via a board update when it finishes. End your turn now.`);
-      }
-      const deadline = Date.now() + runTimeoutMs();
-      let consecutiveFailures = 0;
-      while (Date.now() < deadline) {
-        if (signal?.aborted) return result(`card ${params.id}: run aborted by user`);
-        await new Promise((resolve) => setTimeout(resolve, pollMs()));
-        const { status, body } = await call("/api/board");
-        if (status !== 200) {
-          consecutiveFailures += 1;
-          if (consecutiveFailures >= 5) {
-            return result(`card ${params.id}: board unavailable (${body.error || `HTTP ${status}`})`);
-          }
-          continue;
-        }
-        consecutiveFailures = 0;
-        const card = (body.cards || []).find((c) => c.id === params.id);
-        if (!card) return result(`card ${params.id} disappeared from the board`);
-        if (["merged", "failed", "blocked"].includes(card.status)) {
-          return result(summarize(card) + (card.report ? `\nreport: ${card.report}` : ""));
-        }
-      }
-      return result(`card ${params.id}: timed out waiting for a terminal status`);
-    },
-  });
-
-  pi.registerTool({
-    name: "board_requeue_card",
-    label: "Requeue board card",
-    description:
-      "Put a blocked or failed card back to queued so it can be run again (its branch and work are kept). Merged cards cannot be requeued.",
-    parameters: {
-      type: "object",
-      properties: { id: { type: "string" } },
-      required: ["id"],
-      additionalProperties: false,
-    },
-    async execute(_toolCallId, params) {
-      const { status, body } = await call(`/api/board/cards/${encodeURIComponent(params.id)}/requeue`, {
-        method: "POST",
-      });
-      if (status !== 200) return result(`requeue refused (HTTP ${status}): ${body.error || ""}`);
-      return result(`requeued ${body.card.id} (${body.card.status})`);
+      return result(`started ${params.id} — it runs in the background; you will be woken via a board update when it finishes. End your turn now.`);
     },
   });
 
@@ -137,10 +92,10 @@ export default function directorTools(pi) {
     name: "board_run_many",
     label: "Run board cards in parallel",
     description:
-      "Start several independent cards at once (the scheduler runs them in parallel-dialogue worktrees) and wait until every one reaches a terminal status. Prefer this over board_run_card when cards do not depend on each other.",
+      "Start several independent cards at once in the background (the scheduler runs them in parallel worktrees) and return immediately. You will be woken via board updates as each finishes. Prefer this over board_run_card when cards do not depend on each other.",
     parameters: {
       type: "object",
-      properties: { ids: { type: "array", items: { type: "string" } }, wait: { type: "boolean" } },
+      properties: { ids: { type: "array", items: { type: "string" } } },
       required: ["ids"],
       additionalProperties: false,
     },
@@ -157,38 +112,9 @@ export default function directorTools(pi) {
           pending.add(id);
         }
       }
-      if (params.wait !== true) {
-        return result(
-          [...lines, ...[...pending].map((id) => `started ${id}`), "They run in parallel in the background; you will be woken via board updates as each finishes. End your turn now."].join("\n"),
-        );
-      }
-      const deadline = Date.now() + runTimeoutMs();
-      let failures = 0;
-      const terminal = new Map();
-      while (pending.size && Date.now() < deadline) {
-        if (signal?.aborted) return result([...lines, ...terminal.values()].join("\n") || "aborted");
-        await new Promise((resolve) => setTimeout(resolve, pollMs()));
-        const { status, body } = await call("/api/board");
-        if (status !== 200) {
-          failures += 1;
-          if (failures >= 5) return result([...lines, ...terminal.values(), `board unavailable: ${body.error || status}`].join("\n"));
-          continue;
-        }
-        failures = 0;
-        const byId = new Map((body.cards || []).map((c) => [c.id, c]));
-        for (const id of [...pending]) {
-          const card = byId.get(id);
-          if (!card) {
-            lines.push(`${id}: disappeared from board`);
-            pending.delete(id);
-          } else if (["merged", "failed", "blocked"].includes(card.status)) {
-            terminal.set(id, summarize(card));
-            pending.delete(id);
-          }
-        }
-      }
-      for (const id of pending) lines.push(`${id}: still ${"running"} after timeout`);
-      return result([...lines, ...terminal.values()].join("\n") || "no results");
+      return result(
+        [...lines, ...[...pending].map((id) => `started ${id}`), "They run in parallel in the background; you will be woken via board updates as each finishes. End your turn now."].join("\n"),
+      );
     },
   });
 

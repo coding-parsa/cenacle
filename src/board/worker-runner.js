@@ -133,7 +133,7 @@ export class WorkerRunner {
       lines.push("Your deliverable is the report text itself — no commits needed. Keep it complete rather than long: finish every sentence and table row you start, and stop with a closing summary line.");
     }
     lines.push(
-      "If your change touches code, run the tests relevant to your scope (not the whole project suite unless your scope is the whole repo). Then reply with a short report.",
+      "If your change touches code, run the tests relevant to your scope (not the whole project suite unless your scope is the whole repo). When writing a large file, build it in chunks across several tool calls so no single response is cut off mid-file. Then reply with a short report.",
     );
     return lines.join("\n");
   }
