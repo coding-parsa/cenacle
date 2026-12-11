@@ -38,6 +38,27 @@ test("boardView projects cards with runnability and failure text", () => {
   assert.deepEqual(boardView(undefined), []);
 });
 
+test("boardView labels worker turns and tools from card activity, tolerating junk", () => {
+  const base = { id: "t1", title: "A", tier: "fast", status: "running", scope: [] };
+  const [watched] = boardView([{ ...base, activity: { turns: 12, tools: 34, sessions: 1 } }]);
+  assert.equal(watched.activityLabel, "12 turns · 34 tools");
+  assert.equal(watched.hasActivity, true);
+  const [one] = boardView([{ ...base, activity: { turns: 1, tools: 1, sessions: 1 } }]);
+  assert.equal(one.activityLabel, "1 turn · 1 tool");
+  const [noTools] = boardView([{ ...base, activity: { turns: 3, tools: 0, sessions: 1 } }]);
+  assert.equal(noTools.activityLabel, "3 turns");
+  const [started] = boardView([{ ...base, activity: { turns: 0, tools: 0, sessions: 1 } }]);
+  assert.equal(started.activityLabel, "");
+  assert.equal(started.hasActivity, true); // a session exists to look at even before turn one ends
+  const [fresh] = boardView([{ ...base }]);
+  assert.equal(fresh.activityLabel, "");
+  assert.equal(fresh.hasActivity, false);
+  const [junk] = boardView([{ ...base, activity: { turns: "many", tools: -5 } }]);
+  assert.equal(junk.activityLabel, "");
+  assert.equal(junk.hasActivity, true);
+  assert.equal(boardView([{ ...base, activity: null }])[0].hasActivity, false);
+});
+
 test("mdHtml renders headings, emphasis, code, lists and safe links", () => {
   const html = mdHtml("# Title\n\nSome **bold** and `code` and [docs](https://example.com/x)\n\n- one\n- two\n\n```js\nconst x = 1 < 2;\n```");
   assert.match(html, /<h1>Title<\/h1>/);

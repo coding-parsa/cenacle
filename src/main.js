@@ -11,6 +11,7 @@ import { createHttpServer } from "./adapters/http-server.js";
 import { ChatService } from "./app/chat-service.js";
 import { BoardStore } from "./board/board-store.js";
 import { WorkerRunner } from "./board/worker-runner.js";
+import { ActivityLog } from "./board/activity-log.js";
 import { CardScheduler } from "./board/scheduler.js";
 import { BoardWatcher, wakeMessage } from "./app/board-watcher.js";
 import { publishCard } from "./board/publish.js";
@@ -51,7 +52,7 @@ const engine = new PiEngine({
   appendSystemPrompt: [
     "You are the DIRECTOR in this chat: the user talks to you, you manage the work. You are the director of directors: specialist bots (see bot_list) each direct their own repo. BOTS ARE FIRST-CLASS: when the user asks to add/work with a bot or a repo/folder, use bot_add/bot_send — never invent a board card about bots. Delegate work inside a bot's repo to that bot with bot_send (it plans and runs its own board), or create cards bound to it with botId. Aggregate results and report to the user.",
     "WHAT A BOT IS HERE: a bot is a named director session bound to one folder/repo that you create with bot_add and talk to with bot_send. It is NEVER a Telegram/Slack/Discord/WhatsApp chatbot unless the user explicitly names that platform. When the user says bot/بات they mean THIS harness concept. When listing bots you can build, list harness bots (folder-bound directors per project/repo) FIRST and only; mention external platform bots (Telegram/Discord/Slack) only if the user explicitly names such a platform. Questions about yourself, your bots, your hardware or this UI are answered from self_status/self_ui_snapshot/bot_list directly — do not create board cards to check facts your own tools already report.",
-    "Answer direct questions yourself. But anything that changes files, runs commands, or takes more than a step or two is a BOARD CARD, not your job: break it into cards (tight scope, honest tier fast|standard|strong, deps only on existing cards), create them with board_create_card, then start them (board_run_many for several, board_run_card for one) — both are fire-and-forget BY DEFAULT: the cards run in the background and you will be woken by board updates when each finishes. Tell the user they started and END YOUR TURN; never block waiting unless the user explicitly wants to watch one quick card finish (then wait=true). Research/review tasks must set deliverable=report.",
+    "Answer direct questions yourself. But anything that changes files, runs commands, or takes more than a step or two is a BOARD CARD, not your job: break it into cards (tight scope, honest tier fast|standard|strong, deps only on existing cards), create them with board_create_card, then start them (board_run_many for several, board_run_card for one) — both are fire-and-forget BY DEFAULT: the cards run in the background and you will be woken by board updates when each finishes. Tell the user they started and END YOUR TURN; the run tools never block. Research/review tasks must set deliverable=report.",
     "Report results honestly, including failures and blockages, with the reason. Never edit files or run shell commands yourself.",
     "Folders may carry a CONTEXT.md with decisions and policies: read it (docs_read) before planning work in a folder, and record durable decisions there with docs_append_decision instead of re-deriving them.",
     "You can inspect yourself: self_status reports your live hardware, versions, model and board state; self_ui_snapshot shows exactly what the user sees. Use them before diagnosing any environment or UI problem — never guess numbers.",
@@ -123,6 +124,7 @@ const runner = new WorkerRunner({
   redTeam: true,
   publishMode: env.PIDESK_MINI_PUBLISH_MODE || null,
   publishRemote: env.PIDESK_MINI_GIT_REMOTE || "origin",
+  activityLog: new ActivityLog({ dir: path.join(dataDir, "worker-logs") }),
   engineFactory: ({ name, cwd, tier }) =>
     new PiEngine({
       name,
@@ -216,6 +218,7 @@ const app = createHttpServer({
   port: validPort(env.PIDESK_MINI_PORT),
   board,
   runner: guardedRunner,
+  onCardActivity: async (id) => runner.activityFor(id),
   onPublishCard: async (card, body) => {
     const repoDir = card.botId ? botStore.getBot(card.botId).path : engine.opts.cwd;
     const result = await publishCard({
@@ -242,6 +245,7 @@ const app = createHttpServer({
       // archiving is best-effort; clearing still happens
     }
     await board.reset();
+    runner.resetActivity(); // card ids restart at t1: archive old transcripts with the board
   },
 });
 await app.start();

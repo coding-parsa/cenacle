@@ -227,6 +227,35 @@ test("board endpoints list, create and run cards", async () => {
   await server.stop();
 });
 
+test("card activity endpoint serves the worker transcript and validates ids", async () => {
+  const cards = [{ id: "t1", status: "running" }];
+  let askedFor = null;
+  const { server, url } = await makeServer(fakeService(), {
+    board: { listCards: () => structuredClone(cards) },
+    onCardActivity: async (id) => {
+      askedFor = id;
+      return { cardId: id, turns: 3, tools: 2, sessions: [{ id: 1, role: "worker", turns: 3, tools: 2, messages: [] }] };
+    },
+  });
+  const ok = await fetch(`${url}/api/board/cards/t1/activity`);
+  assert.equal(ok.status, 200);
+  const body = await ok.json();
+  assert.equal(body.turns, 3);
+  assert.equal(body.sessions[0].role, "worker");
+  assert.equal(askedFor, "t1");
+
+  assert.equal((await fetch(`${url}/api/board/cards/t404/activity`)).status, 404);
+  assert.equal((await fetch(`${url}/api/board/cards/%E0%A4%A/activity`)).status, 400); // malformed id never reaches the provider
+  const wrong = await fetch(`${url}/api/board/cards/t1/activity`, { method: "POST" });
+  assert.equal(wrong.status, 405);
+  await wrong.text();
+  await server.stop();
+
+  const bare = await makeServer(fakeService(), { board: { listCards: () => structuredClone(cards) } });
+  assert.equal((await fetch(`${bare.url}/api/board/cards/t1/activity`)).status, 404); // no provider wired
+  await bare.server.stop();
+});
+
 test("running a missing card is 404 and a busy runner is 409", async () => {
   const cards = [];
   const fakeBoard = {

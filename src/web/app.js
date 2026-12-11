@@ -1,7 +1,7 @@
 // The UI is a projection: the server owns the conversation and pushes a
 // snapshot after every change. Nothing here decides what a message means.
 
-import { boardView, comboView, moveIndex, thinkingOptions, viewModel } from "./render.js";
+import { boardView, comboView, messageView, moveIndex, thinkingOptions, viewModel } from "./render.js";
 
 const log = document.getElementById("log");
 const input = document.getElementById("input");
@@ -399,7 +399,14 @@ async function loadBoard() {
     if (card.branch) row.append(el("div", "card-branch", card.branch));
     if (card.botId) row.append(el("div", "card-branch", `bot: ${card.botId}`));
     if (card.failReason) row.append(el("div", "card-fail", card.failReason));
+    if (card.activityLabel) row.append(el("div", "card-activity-label", card.activityLabel));
     if (card.usageLabel) row.append(el("div", "card-usage", card.usageLabel));
+    if (card.hasActivity) {
+      const viewWork = el("button", null, "view work");
+      viewWork.type = "button";
+      viewWork.addEventListener("click", () => openCardActivity(card.id, card.title));
+      row.append(viewWork);
+    }
     if (card.runnable) {
       const run = el("button", null, "run");
       run.type = "button";
@@ -426,6 +433,92 @@ async function loadBoard() {
   await loadSessions();
   await loadBots();
 }
+
+// ---- worker activity -------------------------------------------------------
+// Clicking "view work" on a card opens the recorded agent sessions (worker,
+// red-team fixes, merger) exactly as the worker saw/spoke them. While a
+// dialog is open the 3s board poll refreshes it, so turns keep arriving.
+const cardActivityDialog = document.getElementById("card-activity");
+const cardActivityBody = document.getElementById("card-activity-body");
+const cardActivityTitle = document.getElementById("card-activity-title");
+let openCardId = null;
+
+function closeCardActivity() {
+  openCardId = null;
+  cardActivityDialog.hidden = true;
+}
+
+async function openCardActivity(id, title) {
+  openCardId = id;
+  cardActivityTitle.textContent = title ? `${id} — ${title}` : `Worker activity — ${id}`;
+  cardActivityDialog.hidden = false;
+  cardActivityBody.replaceChildren(el("div", "card-branch", "loading worker activity…"));
+  document.getElementById("card-activity-close").focus();
+  await refreshCardActivity();
+}
+
+async function refreshCardActivity() {
+  const id = openCardId;
+  if (!id) return;
+  const response = await fetch(`/api/board/cards/${encodeURIComponent(id)}/activity`).catch(() => null);
+  if (openCardId !== id) return; // closed or switched while loading
+  if (!response || !response.ok) {
+    if (response && response.status === 404) return closeCardActivity(); // board reset under us
+    cardActivityBody.replaceChildren(el("div", "card-fail", "could not load the worker transcript"));
+    return;
+  }
+  const data = await response.json().catch(() => null);
+  if (openCardId !== id || !data) return;
+  const scrollTop = cardActivityBody.scrollTop;
+  paintCardActivity(data);
+  cardActivityBody.scrollTop = scrollTop;
+}
+
+function paintCardActivity(data) {
+  cardActivityBody.replaceChildren();
+  const sessions = data.sessions || [];
+  if (!sessions.length) {
+    cardActivityBody.append(el("div", "card-branch", "No worker activity recorded yet."));
+    return;
+  }
+  cardActivityBody.append(el("div", "card-branch", `${data.turns || 0} worker turns · ${data.tools || 0} tools`));
+  for (const session of sessions) {
+    const section = el("section", "activity-session");
+    const head = el("div", "activity-session-head");
+    head.append(
+      el("span", "activity-role", session.role || "worker"),
+      el("span", null, session.name || ""),
+      el("span", "activity-meta", `${session.turns || 0} turns · ${session.tools || 0} tools`),
+      el("span", `activity-meta activity-outcome ${session.outcome || "open"}`, session.outcome || "open"),
+    );
+    if (session.startedAt) head.append(el("span", "activity-meta", new Date(session.startedAt).toLocaleString()));
+    section.append(head);
+    if (session.error) section.append(el("div", "card-fail", session.error));
+    if (session.prompt) {
+      const prompt = el("details", "activity-prompt");
+      prompt.append(el("summary", null, "task prompt"), el("pre", "tool-output", session.prompt));
+      section.append(prompt);
+    }
+    for (const message of session.messages || []) {
+      const view = messageView({ id: `${session.id}-${message.id}`, role: message.role, blocks: message.blocks || [] });
+      const row = el("article", `message ${view.role} activity-message`);
+      for (const block of view.blocks) {
+        const node = paintBlock(block);
+        if (node) row.append(node);
+      }
+      section.append(row);
+    }
+    cardActivityBody.append(section);
+  }
+}
+
+document.getElementById("card-activity-close").addEventListener("click", closeCardActivity);
+cardActivityDialog.addEventListener("click", (event) => {
+  if (event.target === cardActivityDialog) closeCardActivity();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && openCardId) closeCardActivity();
+});
 
 let currentBotId = null;
 
@@ -528,6 +621,7 @@ loadBoard();
 setInterval(() => {
   loadBoard();
   if (currentBotId) loadBotTranscript();
+  if (openCardId) refreshCardActivity();
 }, 3000);
 
 loadOptions();

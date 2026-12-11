@@ -11,6 +11,10 @@ settings panel. Plain ES modules, no build step.
   mdHtml output, which is escaped-first sanitized HTML).
 - Sending while busy asks steer-vs-follow-up in a dialog; queued messages
   show in the queue panel and enter the transcript only on delivery.
+- Worker visibility: each card row shows its turn/tool counts without
+  opening anything; "view work" opens the recorded agent sessions
+  (GET /api/board/cards/:id/activity) in a dialog that live-refreshes
+  while open and closes itself if the board resets under it.
 
 ## Decisions
 - the board is a permanent sidebar, never a toggle — because: the director work must always be visible without a click (2026-12-11)

@@ -200,6 +200,7 @@ export class BoardStore {
       worktree: null,
       report: null,
       usage: null,
+      activity: null,
       failReason: null,
       createdAt: this.now(),
       updatedAt: this.now(),

@@ -18,6 +18,11 @@ gate, the parallel CardScheduler, and publishing merged work.
   `merge-conflict` card back to the director when it cannot resolve.
 - Cards may carry token/cost budgets; an over-budget worker is aborted.
 - New chat archives the board; a running card blocks new-chat/switch.
+- Every agent session (worker/redteam/merger) streams boundary events to a
+  per-card JSONL transcript (activity-log.js, capped, crash-tolerant); the
+  card carries a live `activity` summary {turns, tools, sessions, lastAt}
+  counting worker turns only (pi turn_end events, cumulative across
+  requeues). Board reset archives the transcripts with the board.
 
 ## Decisions
 - Merger authority stops at mechanical conflicts — semantic ones escalate —

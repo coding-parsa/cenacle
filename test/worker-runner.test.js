@@ -6,6 +6,22 @@ import os from "node:os";
 import path from "node:path";
 import { BoardStore } from "../src/board/board-store.js";
 import { WorkerRunner } from "../src/board/worker-runner.js";
+import { ActivityLog } from "../src/board/activity-log.js";
+
+const activityOf = (ctx, id) =>
+  new ActivityLog({ dir: path.join(ctx.dir, "worker-logs") }).read(id);
+
+const scriptTurn = (text, tool) => [
+  { type: "turn_started" },
+  ...(tool
+    ? [
+        { type: "tool_start", callId: tool.callId, name: tool.name, args: tool.args || {} },
+        { type: "tool_end", callId: tool.callId, output: tool.output || "", isError: false, durationMs: 3 },
+      ]
+    : []),
+  { type: "text_end", index: 0, text },
+  { type: "turn_ended" },
+];
 
 const git = (cwd, args) =>
   execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -44,7 +60,11 @@ class FakeEngine {
   }
   async prompt(text) {
     if (this.behavior.onPrompt) await this.behavior.onPrompt(this.cwd, text, this.behavior);
-    this.emit({ type: "text_end", index: 0, text: this.behavior.report || "done" });
+    if (this.behavior.script) {
+      for (const event of this.behavior.script) this.emit(event);
+    } else {
+      this.emit({ type: "text_end", index: 0, text: this.behavior.report || "done" });
+    }
     if (!this.behavior.neverSettle) this.emit({ type: "settled", aborted: false });
     return { disposition: "started" };
   }
@@ -631,6 +651,154 @@ test("budget is cumulative across the worker and fix rounds, not per session", a
   // the cumulative total to 160 > 100 -> budget abort, not another loop
   assert.equal(result.status, "failed");
   assert.match(ctx.board.getCard(card.id).failReason, /budget/);
+});
+
+test("worker turns and tools land on the card and the transcript replays its work", async () => {
+  const ctx = fixture();
+  const card = await ctx.board.createCard({ title: "Watched", goal: "write b", scope: ["b.txt"], tier: "fast" });
+  const runner = runnerFor(ctx, {
+    worker: {
+      onPrompt: write("b.txt", "watched\n"),
+      script: [
+        ...scriptTurn("checking b", { callId: "c1", name: "bash", args: { command: "cat b.txt" }, output: "line-b" }),
+        ...scriptTurn("done writing", { callId: "c2", name: "write", args: { path: "b.txt" }, output: "ok" }),
+      ],
+    },
+  });
+  const result = await runner.runCard(card.id);
+  assert.equal(result.status, "merged");
+  const activity = ctx.board.getCard(card.id).activity;
+  assert.equal(activity.turns, 2);
+  assert.equal(activity.tools, 2);
+  assert.equal(activity.sessions, 1);
+
+  const log = activityOf(ctx, card.id);
+  assert.equal(log.turns, 2);
+  assert.equal(log.tools, 2);
+  assert.equal(log.sessions.length, 1);
+  assert.match(log.sessions[0].prompt, /card t1: Watched/);
+  assert.equal(log.sessions[0].name, "worker-t1");
+  const tools = log.sessions[0].messages.flatMap((m) => m.blocks).filter((b) => b.kind === "tool");
+  assert.deepEqual(tools.map((t) => t.name), ["bash", "write"]);
+  const texts = log.sessions[0].messages.flatMap((m) => m.blocks.filter((b) => b.kind === "text").map((b) => b.text));
+  assert.deepEqual(texts, ["checking b", "done writing"]);
+});
+
+test("turns accumulate across a failed run and its requeue, sessions included", async () => {
+  const ctx = fixture();
+  const card = await ctx.board.createCard({ title: "RetryWatched", goal: "g", scope: ["b.txt"] });
+  const behaviors = { worker: { script: scriptTurn("tried") } }; // writes nothing: no commits
+  const runner = runnerFor(ctx, behaviors);
+  const first = await runner.runCard(card.id);
+  assert.equal(first.status, "failed");
+  assert.equal(ctx.board.getCard(card.id).activity.turns, 1);
+  await ctx.board.setStatus(card.id, "queued", { failReason: null });
+  behaviors.worker = { onPrompt: write("b.txt", "second try\n"), script: scriptTurn("wrote it") };
+  const second = await runner.runCard(card.id);
+  assert.equal(second.status, "merged");
+  const activity = ctx.board.getCard(card.id).activity;
+  assert.equal(activity.turns, 2);
+  assert.equal(activity.sessions, 2);
+  const log = activityOf(ctx, card.id);
+  assert.equal(log.sessions.length, 2);
+  assert.equal(log.turns, 2);
+});
+
+test("red-team turns stay out of the worker count but remain in the transcript", async () => {
+  const ctx = fixture();
+  const card = await ctx.board.createCard({ title: "Reviewed", goal: "g", scope: ["b.txt"] });
+  const runner = runnerFor(ctx, {
+    worker: { onPrompt: write("b.txt", "fine\n"), script: scriptTurn("worker text") },
+    redteam: { script: [...scriptTurn("r1"), ...scriptTurn("[]")] },
+  });
+  const result = await runner.runCard(card.id);
+  assert.equal(result.status, "merged");
+  assert.equal(ctx.board.getCard(card.id).activity.turns, 1);
+  const log = activityOf(ctx, card.id);
+  assert.equal(log.turns, 1);
+  assert.deepEqual(log.sessions.map((s) => s.role), ["worker", "redteam"]);
+  assert.equal(log.sessions[1].turns, 2);
+});
+
+test("a timed-out worker still leaves a readable partial transcript with an error outcome", async () => {
+  const ctx = fixture();
+  const card = await ctx.board.createCard({ title: "Hangs", goal: "g", scope: ["b.txt"] });
+  const runner = runnerFor(ctx, {});
+  runner.timeoutMs = 300;
+  runner.engineFactory = (opts) =>
+    new FakeEngine({
+      behavior: {
+        neverSettle: true,
+        script: [
+          { type: "tool_start", callId: "c1", name: "bash", args: { command: "sleep 99" } },
+          { type: "text_end", index: 0, text: "half way there" },
+        ],
+      },
+      cwd: opts.cwd,
+    });
+  const result = await runner.runCard(card.id);
+  assert.equal(result.status, "failed");
+  const log = activityOf(ctx, card.id);
+  assert.equal(log.sessions.length, 1);
+  assert.equal(log.sessions[0].outcome, "error");
+  assert.match(log.sessions[0].error, /timed out/);
+  const tool = log.sessions[0].messages.flatMap((m) => m.blocks).find((b) => b.kind === "tool");
+  assert.equal(tool.status, "error"); // interrupted, not left "running"
+  const texts = log.sessions[0].messages.flatMap((m) => m.blocks.filter((b) => b.kind === "text").map((b) => b.text));
+  assert.deepEqual(texts, ["half way there"]);
+});
+
+test("a throwing activity log never fails the card; the summary still lands", async () => {
+  const ctx = fixture();
+  const card = await ctx.board.createCard({ title: "Unlogged", goal: "g", scope: ["b.txt"] });
+  const runner = runnerFor(ctx, {
+    worker: { onPrompt: write("b.txt", "unlogged\n"), script: scriptTurn("done") },
+  });
+  runner.activityLog = {
+    sessionStart() { throw new Error("disk on fire"); },
+    recordEvent() { throw new Error("disk on fire"); },
+    sessionEnd() { throw new Error("disk on fire"); },
+  };
+  const result = await runner.runCard(card.id);
+  assert.equal(result.status, "merged");
+  assert.equal(ctx.board.getCard(card.id).activity.turns, 1);
+});
+
+test("an old card saved without an activity field runs and gains one", async () => {
+  const ctx = fixture();
+  const card = await ctx.board.createCard({ title: "Legacy", goal: "g", scope: ["b.txt"] });
+  await ctx.board.updateCard(card.id, { activity: undefined });
+  assert.equal(ctx.board.getCard(card.id).activity, undefined);
+  const runner = runnerFor(ctx, {
+    worker: { onPrompt: write("b.txt", "legacy\n"), script: scriptTurn("done") },
+  });
+  const result = await runner.runCard(card.id);
+  assert.equal(result.status, "merged");
+  assert.equal(ctx.board.getCard(card.id).activity.turns, 1);
+});
+
+test("a board reset archives worker transcripts so new cards do not inherit old counts", async () => {
+  const ctx = fixture();
+  const behaviors = { worker: { onPrompt: write("b.txt", "old board\n"), script: scriptTurn("old turn") } };
+  const runner = runnerFor(ctx, behaviors);
+  const first = await ctx.board.createCard({ title: "Old", goal: "g", scope: ["b.txt"] });
+  assert.equal((await runner.runCard(first.id)).status, "merged");
+  assert.equal(ctx.board.getCard(first.id).activity.turns, 1);
+
+  // the server's new-session sequence: archive board, reset, reset activity
+  await ctx.board.reset();
+  runner.resetActivity();
+
+  const second = await ctx.board.createCard({ title: "New", goal: "g", scope: ["b.txt"] });
+  assert.equal(second.id, "t1"); // ids restart with the board
+  behaviors.worker = { onPrompt: write("b.txt", "new board\n"), script: scriptTurn("new turn") };
+  assert.equal((await runner.runCard(second.id)).status, "merged");
+  assert.equal(ctx.board.getCard(second.id).activity.turns, 1); // not 2: nothing leaked
+  const log = activityOf(ctx, second.id);
+  assert.equal(log.sessions.length, 1);
+  assert.match(log.sessions[0].prompt, /card t1: New/);
+  const archives = fs.readdirSync(ctx.dir).filter((n) => n.startsWith("worker-logs-archive-"));
+  assert.equal(archives.length, 1); // the old board's transcripts are kept, not deleted
 });
 
 test("running a non-queued card throws instead of double-running", async () => {

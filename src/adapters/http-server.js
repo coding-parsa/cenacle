@@ -101,6 +101,7 @@ export function createHttpServer({
   runner = null,
   bots = null,
   onPublishCard = null,
+  onCardActivity = null,
   onSessionReset = null,
   getBaseSha = async () => null,
 }) {
@@ -299,6 +300,25 @@ export function createHttpServer({
         return sendJson(res, 201, { card });
       } catch (err) {
         return sendJson(res, 400, { error: err.message });
+      }
+    }
+    const activityMatch = pathname.match(/^\/api\/board\/cards\/([^/]+)\/activity$/);
+    if (activityMatch) {
+      if (req.method !== "GET") return methodNotAllowed(res, "GET");
+      if (!board || !onCardActivity) return sendJson(res, 404, { error: "card activity unavailable" });
+      let id;
+      try {
+        id = decodeURIComponent(activityMatch[1]);
+      } catch {
+        return sendJson(res, 400, { error: "malformed card id" });
+      }
+      if (!board.listCards().some((c) => c.id === id)) {
+        return sendJson(res, 404, { error: `card not found: ${id}` });
+      }
+      try {
+        return sendJson(res, 200, await onCardActivity(id));
+      } catch (err) {
+        return sendJson(res, 500, { error: err.message });
       }
     }
     const requeueMatch = pathname.match(/^\/api\/board\/cards\/([^/]+)\/requeue$/);

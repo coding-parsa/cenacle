@@ -212,6 +212,17 @@ export function queueView(queue) {
   ];
 }
 
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** "12 turns · 34 tools" from a card's activity summary; "" until the worker finishes a turn. */
+export function activityLabel(activity) {
+  if (!activity || typeof activity !== "object") return "";
+  const turns = Number.isFinite(activity.turns) && activity.turns > 0 ? Math.floor(activity.turns) : 0;
+  if (!turns) return "";
+  const tools = Number.isFinite(activity.tools) && activity.tools > 0 ? Math.floor(activity.tools) : 0;
+  return tools ? `${plural(turns, "turn")} · ${plural(tools, "tool")}` : plural(turns, "turn");
+}
+
 /** Board cards as rows: runnable = queued (the runner refuses anything else). */
 export function boardView(cards = []) {
   return (cards || []).map((card) => ({
@@ -225,6 +236,8 @@ export function boardView(cards = []) {
     botId: card.botId || "",
     failReason: card.failReason || "",
     usageLabel: card.usage ? `${fmtTokens(card.usage.total)} tok · $${Number(card.usage.cost || 0).toFixed(2)}` : "",
+    activityLabel: activityLabel(card.activity),
+    hasActivity: !!card.activity && typeof card.activity === "object",
     runnable: card.status === "queued",
     requeueable: card.status === "blocked" || card.status === "failed",
   }));

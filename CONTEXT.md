@@ -20,3 +20,6 @@ directors. The user never needs to know git exists.
 - Transcript follows delivery; queues are visible but not yet chat.
 - Board resets (archived, never deleted) on new/switch session, refused
   while a card runs.
+- Worker work is inspectable after the fact: per-card JSONL transcripts
+  (worker-logs/) replay through ChatSession like chat history; the board
+  shows live worker turn counts per card (2026-12-12).

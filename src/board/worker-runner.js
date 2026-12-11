@@ -10,6 +10,7 @@ import path from "node:path";
 import { MergeTrain } from "../merge/merge-train.js";
 import { decideReviewLoop } from "./review-loop.js";
 import { publishCard } from "./publish.js";
+import { ActivityLog } from "./activity-log.js";
 
 const execFileP = promisify(execFile);
 
@@ -92,7 +93,7 @@ export class WorkerRunner {
   constructor({
     board, repoDir, engineFactory, workRoot, testCommand = null, timeoutMs = 15 * 60_000,
     redTeam = false, reviewBudgetMs = 30 * 60_000, resolveRepoDir = null,
-    publishMode = null, publishRemote = "origin", budgetPollMs = 2000,
+    publishMode = null, publishRemote = "origin", budgetPollMs = 2000, activityLog = null,
   }) {
     this.board = board;
     this.repoDir = repoDir;
@@ -108,6 +109,86 @@ export class WorkerRunner {
     this.activeEngines = new Set();
     this.train = new MergeTrain({ repoDir, testCommand });
     this.resolveRepoDir = resolveRepoDir || (async () => repoDir);
+    // Transcripts live beside board.json by default; logging is best-effort
+    // observability and must never break a run (see tryActivity below).
+    this.activityLog =
+      activityLog ||
+      (board && board.file ? new ActivityLog({ dir: path.join(path.dirname(board.file), "worker-logs") }) : null);
+    this.cardActivity = new Map(); // cardId -> {turns, tools, sessions, lastAt} (worker sessions)
+    this.activityWriteChains = new Map();
+  }
+
+  /** Full replayable transcript for one card: {cardId, turns, tools, sessions}. */
+  activityFor(cardId) {
+    try {
+      if (this.activityLog) return this.activityLog.read(cardId);
+    } catch {
+      // fall through to the empty shape
+    }
+    return { cardId: String(cardId), turns: 0, tools: 0, sessions: [] };
+  }
+
+  countersFor(cardId) {
+    let counters = this.cardActivity.get(cardId);
+    if (counters) return counters;
+    let existing = null;
+    try {
+      existing = this.board.getCard(cardId)?.activity || null;
+    } catch {
+      existing = null; // card already gone (board reset): start from zero
+    }
+    counters = {
+      turns: Number.isFinite(existing?.turns) ? existing.turns : 0,
+      tools: Number.isFinite(existing?.tools) ? existing.tools : 0,
+      sessions: Number.isFinite(existing?.sessions) ? existing.sessions : 0,
+      lastAt: existing?.lastAt ?? null,
+    };
+    this.cardActivity.set(cardId, counters);
+    return counters;
+  }
+
+  /** Persist the summary on the card, serialized per card so counts never regress. */
+  persistActivity(cardId) {
+    const snapshot = { ...this.countersFor(cardId) };
+    const previous = this.activityWriteChains.get(cardId) || Promise.resolve();
+    const write = previous
+      .then(() => this.board.updateCard(cardId, { activity: snapshot }))
+      .catch(() => {}); // a lost summary write self-heals on the next event
+    this.activityWriteChains.set(cardId, write);
+    return write;
+  }
+
+  noteActivityEvent(cardId, role, event) {
+    if (!cardId || role !== "worker") return;
+    const counters = this.countersFor(cardId);
+    if (event.type === "turn_ended") counters.turns += 1;
+    else if (event.type === "tool_start") counters.tools += 1;
+    else return;
+    counters.lastAt = Date.now();
+    this.persistActivity(cardId);
+  }
+
+  noteSessionStart(cardId, role) {
+    if (!cardId || role !== "worker") return;
+    const counters = this.countersFor(cardId);
+    counters.sessions += 1;
+    counters.lastAt = Date.now();
+    this.persistActivity(cardId);
+  }
+
+  tryActivity(fn) {
+    try {
+      return fn();
+    } catch {
+      return null;
+    }
+  }
+
+  /** Board reset hook (new chat): drop counters and archive the transcripts. */
+  resetActivity() {
+    this.cardActivity.clear();
+    this.activityWriteChains.clear();
+    this.tryActivity(() => this.activityLog?.reset());
   }
 
   trainFor(card, repoDir = this.repoDir) {
@@ -186,6 +267,8 @@ export class WorkerRunner {
         const beforeStatus = await git(worktree, ["status", "--porcelain"]).catch(() => "");
         const { report, stats: redStats } = await this.runAgentSession({
           name: `redteam-${card.id}`,
+          cardId: card.id,
+          role: "redteam",
           budget: this.budgetOf(card),
           budgetBase: usage,
           cwd: worktree,
@@ -231,6 +314,8 @@ export class WorkerRunner {
       const blocking = deduped.filter((f) => decision.blockingKeys.includes(f.key));
       const { stats: fixStats } = await this.runAgentSession({
         name: `worker-${card.id}`,
+        cardId: card.id,
+        role: "worker",
         cwd: worktree,
         tier: card.tier,
         prompt: this.workerPrompt(card, blocking, contextText),
@@ -301,6 +386,8 @@ export class WorkerRunner {
       const contextText = readContextFiles(repoDir, card.scope);
       const { report, stats: workerStats } = await this.runAgentSession({
         name: `worker-${id}`,
+        cardId: id,
+        role: "worker",
         cwd: worktree,
         tier: card.tier,
         prompt: this.workerPrompt(card, [], contextText),
@@ -407,6 +494,8 @@ export class WorkerRunner {
       if (!conflicted) return null;
       const { stats: mergerStats } = await this.runAgentSession({
         name: `merger-${card.id}`,
+        cardId: card.id,
+        role: "merger",
         cwd: dir,
         tier: card.tier,
         budget: this.budgetOf(card),
@@ -497,9 +586,13 @@ export class WorkerRunner {
   }
 
   /** Run one engine session to settled; returns {report, stats}. */
-  async runAgentSession({ name, cwd, tier, prompt, budget = null, budgetBase = null }) {
+  async runAgentSession({ name, cwd, tier, prompt, budget = null, budgetBase = null, cardId = null, role = "worker" }) {
     const engine = this.engineFactory({ name, cwd, tier });
     this.activeEngines.add(engine);
+    const activitySeq = cardId
+      ? this.tryActivity(() => this.activityLog?.sessionStart(cardId, { role, name, prompt }))
+      : null;
+    if (cardId) this.noteSessionStart(cardId, role);
     let report = "";
     let settle;
     const settled = new Promise((resolve) => {
@@ -508,12 +601,18 @@ export class WorkerRunner {
     let settledDone = false;
     const off = engine.onEvent((event) => {
       if (event.type === "text_end" && event.text) report = event.text;
+      if (cardId) {
+        if (activitySeq != null) this.tryActivity(() => this.activityLog.recordEvent(cardId, activitySeq, event));
+        this.noteActivityEvent(cardId, role, event);
+      }
       if (event.type === "settled") {
         settledDone = true;
         settle(event);
       }
     });
     let timer = null;
+    let outcome = "settled";
+    let errorText = "";
     try {
       await engine.start();
       const timedOut = new Promise((_, reject) => {
@@ -569,7 +668,15 @@ export class WorkerRunner {
         }
       }
       return { report: report.slice(0, 4000), stats };
+    } catch (err) {
+      outcome = "error";
+      errorText = err.message;
+      throw err;
     } finally {
+      if (cardId && activitySeq != null) {
+        this.tryActivity(() => this.activityLog.sessionEnd(cardId, activitySeq, { outcome, error: errorText }));
+      }
+      if (cardId) await this.persistActivity(cardId);
       if (timer) clearTimeout(timer);
       off();
       this.activeEngines.delete(engine);
