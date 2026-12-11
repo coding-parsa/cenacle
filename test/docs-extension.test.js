@@ -122,6 +122,17 @@ test("docs_read truncates an oversized CONTEXT.md instead of dumping it whole", 
   }
 });
 
+test("a CONTEXT.md that is a directory returns an error result, not a throw", async () => {
+  const { dir, tools, restore } = setup();
+  try {
+    fs.mkdirSync(path.join(dir, "src/weird/CONTEXT.md"), { recursive: true });
+    const read = await tools.get("docs_read").execute("c1", { path: "src/weird" });
+    assert.match(textOf(read), /failed/i);
+  } finally {
+    restore();
+  }
+});
+
 test("reading a folder without CONTEXT.md says so clearly", async () => {
   const { tools, restore } = setup();
   try {

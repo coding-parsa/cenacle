@@ -23,6 +23,13 @@ const TRANSITIONS = {
   merged: [],
 };
 
+export function validateVerifyCommand(value) {
+  if (!Array.isArray(value) || !value.length || value.some((v) => typeof v !== "string" || !v)) {
+    throw new BoardError("verifyCommand must be a non-empty list of strings");
+  }
+  return [...value];
+}
+
 export const scopesOverlap = (a, b) => {
   const norm = (p) => String(p).replace(/\/+$/, "");
   return a.some((x) =>
@@ -180,7 +187,7 @@ export class BoardStore {
       maxCost: maxCost ?? null,
       publish: null,
       acceptance: Array.isArray(acceptance) ? acceptance.map((a) => String(a)) : [],
-      verifyCommand: Array.isArray(verifyCommand) && verifyCommand.length ? verifyCommand.map(String) : null,
+      verifyCommand: verifyCommand == null ? null : validateVerifyCommand(verifyCommand),
       tier,
       status: "queued",
       branch: null,

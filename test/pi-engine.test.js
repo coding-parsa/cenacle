@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { execFileSync } from "node:child_process";
 import { PiEngine, createJsonlReader, mapHistory, newestSession } from "../src/adapters/pi-engine.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -221,6 +222,27 @@ test("listSessions handles a large session file without loading it whole", async
   const list = await engine.listSessions();
   assert.equal(list.find((s) => s.id === "big").messages, 3000);
   assert.equal(list.find((s) => s.id === "big").name, "Big");
+});
+
+test("listSessions skips non-regular files (a FIFO would otherwise hang the read)", async () => {
+  const { engine, dir } = makeEngine();
+  const sessionsDir = path.join(dir, "sessions");
+  execFileSync("mkfifo", [path.join(sessionsDir, "pipe.jsonl")]);
+  fs.writeFileSync(
+    path.join(sessionsDir, "real.jsonl"),
+    JSON.stringify({ type: "session", version: 3, id: "real", timestamp: "2026-01-01T00:00:00Z", cwd: dir }) + "\n",
+  );
+  const list = await engine.listSessions();
+  assert.deepEqual(list.map((s) => s.id), ["real"]);
+});
+
+test("listSessions tolerates invalid UTF-8 bytes in a session file", async () => {
+  const { engine, dir } = makeEngine();
+  const sessionsDir = path.join(dir, "sessions");
+  const head = Buffer.from(JSON.stringify({ type: "session", version: 3, id: "badutf", timestamp: "2026-01-01T00:00:00Z", cwd: dir }) + "\n");
+  fs.writeFileSync(path.join(sessionsDir, "bad.jsonl"), Buffer.concat([head, Buffer.from([0xff, 0xfe, 0x0a])]));
+  const list = await engine.listSessions();
+  assert.equal(list.find((s) => s.id === "badutf")?.id, "badutf");
 });
 
 test("an extension path is passed to pi at spawn", async () => {

@@ -69,6 +69,26 @@ test("a dash-prefixed remote or branch is refused before git sees it", async () 
   assert.match(byBranch.error, /branch/);
 });
 
+test("push-main refuses a non-fast-forward instead of forcing", async () => {
+  const { dir, repo, bare } = setup();
+  const other = path.join(dir, "other");
+  execFileSync("git", ["clone", "-q", bare, other]);
+  git(other, ["checkout", "-qb", "main", "origin/main"]);
+  git(other, ["config", "user.email", "t@e.c"]);
+  git(other, ["config", "user.name", "T"]);
+  fs.writeFileSync(path.join(other, "remote-only.txt"), "remote\n");
+  git(other, ["add", "."]);
+  git(other, ["commit", "-qm", "remote advance"]);
+  git(other, ["push", "-q", "origin", "main"]);
+  fs.writeFileSync(path.join(repo, "local-only.txt"), "local\n");
+  git(repo, ["add", "."]);
+  git(repo, ["commit", "-qm", "local advance"]);
+  const result = await publishCard({ repoDir: repo, mode: "push-main" });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /non-fast-forward|rejected/i);
+  assert.equal(git(bare, ["rev-parse", "main"]), git(other, ["rev-parse", "main"]));
+});
+
 test("publish without a remote configured fails clearly", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "publish-noremote-"));
   git(dir, ["init", "-q", "-b", "main"]);

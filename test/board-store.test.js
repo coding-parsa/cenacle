@@ -194,6 +194,14 @@ test("two store instances on one file do not lose each other's cards", async () 
   assert.equal(new Set(final.listCards().map((c) => c.id)).size, 3);
 });
 
+test("malformed field types are refused, not coerced silently", async () => {
+  const { store } = tempBoard();
+  await assert.rejects(() => store.createCard(card({ scope: "a.txt" })), /scope/);
+  await assert.rejects(() => store.createCard(card({ verifyCommand: "npm test" })), /verifyCommand/);
+  await assert.rejects(() => store.createCard(card({ maxTokens: "100" })), /maxTokens/);
+  await assert.rejects(() => store.createCard(card({ deps: "t1" })), /unknown dep/);
+});
+
 test("unknown card ids throw", async () => {
   const { store } = tempBoard();
   assert.throws(() => store.getCard("t404"), /not found/);

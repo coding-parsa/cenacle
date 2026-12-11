@@ -305,6 +305,7 @@ export class PiEngine {
       const file = path.join(dir, name);
       try {
         const stat = fs.statSync(file);
+        if (!stat.isFile()) continue; // FIFOs/sockets would hang the read forever
         const meta = await this.readSessionMeta(file);
         sessions.push({ file, id: meta.id, name: meta.name, messages: meta.messages, mtime: stat.mtimeMs });
       } catch {

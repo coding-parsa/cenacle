@@ -192,6 +192,15 @@ test("a bot cannot claim the allowed root itself or any ancestor of harness data
   await assert.rejects(() => service.addBot({ name: "s", path: path.join(root, "sessions") }), /ancestor|contains|root/i);
 });
 
+test("a bot path with spaces and unicode works end to end", async () => {
+  const root = tempRoot();
+  const { service } = makeService(root);
+  const bot = await service.addBot({ name: "spaced", path: path.join(root, "my bot 🔥") });
+  assert.ok(fs.existsSync(path.join(bot.path, ".git")));
+  const reply = await service.send(bot.id, "hi");
+  assert.match(reply, /heard: hi/);
+});
+
 test("prepareRepo on an existing repo is a no-op", async () => {
   const root = tempRoot();
   const dir = path.join(root, "repo");
