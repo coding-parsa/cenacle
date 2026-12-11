@@ -217,6 +217,19 @@ test("settled refreshes session stats into the snapshot", async () => {
   assert.equal(stats.cost, 0.42);
 });
 
+test("after an engine crash the lost queue is re-sent once and a notice lands", async () => {
+  const { engine, service } = make();
+  engine.deliverPrompt = false; // requeued follow-ups stay queued in this fake
+  service.receive({ type: "queue_update", steering: [], followUp: ["later please"] });
+  engine.emit({ type: "engine_status", status: "error" });
+  engine.emit({ type: "engine_status", status: "idle" });
+  await service.recoveryPromise;
+  const prompts = engine.calls.filter((c) => c[0] === "prompt").map((c) => c[1]);
+  assert.deepEqual(prompts, ["later please"]);
+  const notices = service.snapshot().messages.flatMap((m) => m.blocks).filter((b) => b.kind === "notice");
+  assert.ok(notices.some((b) => /recovered/.test(b.text)));
+});
+
 test("abort is forwarded to the engine", async () => {
   const { engine, service } = make();
   await service.abort();

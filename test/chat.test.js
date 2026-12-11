@@ -147,6 +147,16 @@ test("session_reset clears messages, queue and status", () => {
   assert.equal(snap.status, "idle");
 });
 
+test("an engine crash closes a running tool as interrupted, not forever-running", () => {
+  const s = session();
+  s.apply({ type: "turn_started" });
+  s.apply({ type: "tool_start", callId: "c9", name: "bash", args: { command: "sleep 99" } });
+  s.apply({ type: "engine_status", status: "error" });
+  const tool = s.snapshot().messages.at(-1).blocks[0];
+  assert.equal(tool.status, "error");
+  assert.match(tool.output, /interrupted/);
+});
+
 test("ids are unique and stable across messages", () => {
   const s = session();
   s.addUser("a");

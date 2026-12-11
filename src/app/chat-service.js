@@ -23,6 +23,8 @@ export class ChatService {
     this.stats = null;
     this.statsPromise = Promise.resolve();
     this.pendingSteers = [];
+    this.engineDown = false;
+    this.recoveryPromise = Promise.resolve();
     this.off = engine.onEvent((event) => this.receive(event));
   }
 
@@ -44,10 +46,42 @@ export class ChatService {
         // one broken subscriber must never take the engine down
       }
     }
+    if (event.type === "engine_status" && (event.status === "error" || event.status === "offline")) {
+      this.engineDown = true;
+    }
+    if (event.type === "engine_status" && event.status === "idle" && this.engineDown) {
+      this.engineDown = false;
+      this.recoverQueue();
+    }
     if (event.type === "settled") {
       this.refreshStats();
       this.maybeCompact();
     }
+  }
+
+  /**
+   * The engine died and came back. Its in-memory queue died with it, so
+   * re-send what our snapshot still held — steers stay steers (still in
+   * pendingSteers), follow-ups go back through prompt.
+   */
+  recoverQueue() {
+    this.recoveryPromise = this.recoveryPromise.then(async () => {
+      const followUps = [...this.session.queue.followUp];
+      const steers = [...this.pendingSteers];
+      if (!followUps.length && !steers.length) {
+        this.receive({ type: "notice", level: "info", text: "engine recovered" });
+        return;
+      }
+      this.receive({ type: "queue_update", steering: [], followUp: [] });
+      this.receive({
+        type: "notice",
+        level: "warning",
+        text: `engine recovered — re-sent ${steers.length + followUps.length} queued message(s)`,
+      });
+      for (const text of steers) await this.engine.steer(text).catch(() => {});
+      for (const text of followUps) await this.engine.prompt(text).catch(() => {});
+    });
+    return this.recoveryPromise;
   }
 
   /** Cache pi's session stats for the header; failures leave the last reading. */

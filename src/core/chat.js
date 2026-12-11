@@ -174,11 +174,28 @@ export class ChatSession {
       case "notice":
         this.addNotice(event.level || "info", event.text);
         return;
-      case "engine_status":
-        if (event.status === "working") this.status = "working";
-        else if (event.status === "error" || event.status === "offline") this.status = "error";
-        else if (event.status === "idle") this.status = "idle";
+      case "engine_status": {
+        if (event.status === "working") {
+          this.status = "working";
+          return;
+        }
+        // The engine died or came back: whatever was mid-flight is interrupted,
+        // never left "running" forever.
+        this.status = event.status === "idle" ? "idle" : "error";
+        const message = this.messages.find((m) => m.id === this.currentId);
+        if (message) {
+          for (const block of message.blocks) {
+            if (block.kind === "tool" && block.status === "running") {
+              block.status = "error";
+              block.isError = true;
+              block.done = true;
+              block.output = `${block.output}[interrupted by engine restart]`;
+            }
+          }
+          this.closeBlocks(message);
+        }
         return;
+      }
       case "engine_error":
         this.status = "error";
         this.addNotice("error", event.message);
