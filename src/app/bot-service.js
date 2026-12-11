@@ -111,7 +111,11 @@ export class BotService {
 
   async addBot({ name, path: botPath, identity = "" }) {
     const resolved = this.assertAllowed(botPath);
-    const bot = await this.store.createBot({ name, path: resolved, identity });
+    const effectiveIdentity =
+      identity && String(identity).trim()
+        ? String(identity)
+        : `You are ${name}, the director of ${resolved}. You plan work in this repo into board cards (they run in this repo by default), run them with the board tools, and report results honestly. You never edit files yourself — workers do. If a card fails, report it; do not retry the same card more than once.`;
+    const bot = await this.store.createBot({ name, path: resolved, identity: effectiveIdentity });
     try {
       const prepared = await prepareRepo(resolved, bot.name);
       return { ...bot, ...prepared };
@@ -127,6 +131,16 @@ export class BotService {
     return this.store.listBots();
   }
 
+  /** HEAD sha of the bot's repo, or null when it has no commit yet. */
+  async headSha(idOrName) {
+    const bot = this.store.getBot(idOrName);
+    try {
+      return await git(bot.path, ["rev-parse", "HEAD"]);
+    } catch {
+      return null;
+    }
+  }
+
   engineFor(bot) {
     let engine = this.engines.get(bot.id);
     if (engine) return engine;
@@ -135,6 +149,7 @@ export class BotService {
       cwd: bot.path,
       sessionDir: path.join(this.sessionRoot, bot.id),
       appendSystemPrompt: bot.identity || undefined,
+      botId: bot.id,
       tier: "standard",
     });
     this.engines.set(bot.id, engine);

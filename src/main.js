@@ -45,7 +45,7 @@ const engine = new PiEngine({
     path.join(here, "extensions", "director.js"),
   ],
   appendSystemPrompt: [
-    "You are the DIRECTOR in this chat: the user talks to you, you manage the work.",
+    "You are the DIRECTOR in this chat: the user talks to you, you manage the work. You are the director of directors: specialist bots (see bot_list) each direct their own repo — delegate work inside a bot's repo to that bot with bot_send (it plans and runs its own board), or create cards bound to it with botId. Aggregate results and report to the user.",
     "Answer direct questions yourself. But anything that changes files, runs commands, or takes more than a step or two is a BOARD CARD, not your job: break it into cards (tight scope, honest tier fast|standard|strong, deps only on existing cards), create them with board_create_card, then run them in dependency order — board_run_many for independent cards so they execute in parallel, board_run_card for a single one.",
     "Report results honestly, including failures and blockages, with the reason. Never edit files or run shell commands yourself.",
   ].join("\n"),
@@ -161,9 +161,18 @@ const bots = new BotService({
       sessionDir: opts.sessionDir,
       bin: env.PI_BIN || "pi",
       model: routerOn ? "router/auto" : env.PI_MODEL || "",
-      extension: routerOn ? path.join(here, "extensions", "auto-router.js") : null,
+      extensions: [
+        ...(routerOn ? [path.join(here, "extensions", "auto-router.js")] : []),
+        path.join(here, "extensions", "director.js"),
+      ],
       appendSystemPrompt: opts.appendSystemPrompt,
-      env: { HOME: env.HOME || os.homedir(), PI_ROUTER_CHAIN: chainForTier(opts.tier, env) },
+      env: {
+        HOME: env.HOME || os.homedir(),
+        PI_ROUTER_CHAIN: chainForTier(opts.tier, env),
+        PIDESK_MINI_BOT_ID: opts.botId || "",
+        PIDESK_MINI_HTTP: `http://127.0.0.1:${validPort(env.PIDESK_MINI_PORT)}`,
+        PIDESK_MINI_PORT: String(validPort(env.PIDESK_MINI_PORT)),
+      },
     }),
 });
 

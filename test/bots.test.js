@@ -113,6 +113,16 @@ test("send to an unknown bot fails clearly, send returns the bot's last text", a
   assert.equal(reply, "heard: explain yourself");
 });
 
+test("a bot without explicit identity gets a director-of-its-repo default", async () => {
+  const root = tempRoot();
+  const { service, engines } = makeService(root);
+  const bot = await service.addBot({ name: "zeta", path: path.join(root, "zeta") });
+  assert.match(bot.identity, /zeta/);
+  assert.match(bot.identity, /director/i);
+  await service.send(bot.id, "hi");
+  assert.equal(engines[0].opts.botId, bot.id);
+});
+
 test("prepareRepo on an existing repo is a no-op", async () => {
   const root = tempRoot();
   const dir = path.join(root, "repo");

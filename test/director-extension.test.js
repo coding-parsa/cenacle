@@ -126,6 +126,18 @@ test("run_many with no ids answers immediately instead of polling", async () => 
   assert.match(textOf(result), /no card ids/i);
 });
 
+test("create_card stamps the bot identity from the environment when present", async () => {
+  process.env.PIDESK_MINI_BOT_ID = "b7";
+  const bodies = [];
+  const { tools } = setup(async (url, init) => {
+    bodies.push(JSON.parse(init.body));
+    return jsonResponse(201, { card: { id: "t5", status: "queued" } });
+  });
+  await tools.get("board_create_card").execute("c1", { title: "T", goal: "G", scope: ["a.txt"] });
+  assert.equal(bodies[0].botId, "b7");
+  delete process.env.PIDESK_MINI_BOT_ID;
+});
+
 test("a missing card is an error result, not a throw", async () => {
   const { tools } = setup(async () => jsonResponse(404, { error: "card not found: t9" }));
   const result = await tools.get("board_run_card").execute("c1", { id: "t9" });

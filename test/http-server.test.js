@@ -355,6 +355,29 @@ test("sessions list and switch round-trip, bad switch is 400", async () => {
   await server.stop();
 });
 
+test("a bot-bound card stamps the bot repo HEAD as its base, not the main repo's", async () => {
+  const bot = { id: "b9", name: "beta", path: "/tmp/beta" };
+  const fakeBots = {
+    listBots: () => [bot],
+    headSha: async (id) => (id === "b9" ? "bothead123" : null),
+  };
+  const fakeBoard = {
+    listCards: () => [],
+    async createCard(input) {
+      return { id: "t1", ...input };
+    },
+  };
+  const { server, url } = await makeServer(fakeService(), { board: fakeBoard, bots: fakeBots, getBaseSha: async () => "mainhead999" });
+  const res = await fetch(`${url}/api/board/cards`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ title: "T", goal: "G", scope: ["a.txt"], botId: "b9" }),
+  });
+  assert.equal(res.status, 201);
+  assert.equal((await res.json()).card.baseSha, "bothead123");
+  await server.stop();
+});
+
 test("a bad body is 400 and an empty message is 400", async () => {
   const { server, url } = await makeServer();
   const bad = await fetch(`${url}/api/prompt`, { method: "POST", body: "{" });

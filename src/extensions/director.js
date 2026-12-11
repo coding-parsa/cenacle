@@ -61,7 +61,9 @@ export default function directorTools(pi) {
       additionalProperties: false,
     },
     async execute(_toolCallId, params) {
-      const { status, body } = await call("/api/board/cards", jsonInit(params));
+      const payload = { ...params };
+      if (!payload.botId && process.env.PIDESK_MINI_BOT_ID) payload.botId = process.env.PIDESK_MINI_BOT_ID;
+      const { status, body } = await call("/api/board/cards", jsonInit(payload));
       if (status !== 201) return result(`create failed (HTTP ${status}): ${body.error || ""}`);
       return result(`created ${body.card.id} (${body.card.status}): ${body.card.title}`);
     },
