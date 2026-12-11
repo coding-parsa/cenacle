@@ -161,6 +161,14 @@ test("reset clears all cards and persists the empty board", async () => {
   assert.deepEqual(reloaded.listCards(), []);
 });
 
+test("a card can be bound to a bot and the binding persists", async () => {
+  const { store } = tempBoard();
+  const c = await store.createCard(card({ botId: "b2" }));
+  assert.equal(c.botId, "b2");
+  const plain = await store.createCard(card({ title: "Plain" }));
+  assert.equal(plain.botId, null);
+});
+
 test("unknown card ids throw", async () => {
   const { store } = tempBoard();
   assert.throws(() => store.getCard("t404"), /not found/);

@@ -46,7 +46,7 @@ export default function directorTools(pi) {
     name: "board_create_card",
     label: "Create board card",
     description:
-      "Create a card for one worker: title, goal, the exact file scope it may touch, its tier (fast|standard|strong) and optional deps (already-created card ids).",
+      "Create a card for one worker: title, goal, the exact file scope it may touch, its tier (fast|standard|strong) and optional deps (already-created card ids). botId optionally binds it to a bot's repo (see bot_list).",
     parameters: {
       type: "object",
       properties: {
@@ -55,6 +55,7 @@ export default function directorTools(pi) {
         scope: { type: "array", items: { type: "string" } },
         tier: { type: "string", enum: ["fast", "standard", "strong"] },
         deps: { type: "array", items: { type: "string" } },
+        botId: { type: "string" },
       },
       required: ["title", "goal", "scope"],
       additionalProperties: false,

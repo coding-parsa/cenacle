@@ -34,7 +34,7 @@ export class WorkerRunner {
    */
   constructor({
     board, repoDir, engineFactory, workRoot, testCommand = null, timeoutMs = 15 * 60_000,
-    redTeam = false, reviewBudgetMs = 30 * 60_000,
+    redTeam = false, reviewBudgetMs = 30 * 60_000, resolveRepoDir = null,
   }) {
     this.board = board;
     this.repoDir = repoDir;
@@ -45,11 +45,12 @@ export class WorkerRunner {
     this.redTeam = redTeam;
     this.reviewBudgetMs = reviewBudgetMs;
     this.train = new MergeTrain({ repoDir, testCommand });
+    this.resolveRepoDir = resolveRepoDir || (async () => repoDir);
   }
 
-  trainFor(card) {
+  trainFor(card, repoDir = this.repoDir) {
     const command = card.verifyCommand || this.testCommand;
-    return command === this.testCommand ? this.train : new MergeTrain({ repoDir: this.repoDir, testCommand: command });
+    return new MergeTrain({ repoDir, testCommand: command });
   }
 
   workerPrompt(card, findings = []) {
@@ -95,8 +96,8 @@ export class WorkerRunner {
    * reviewer agent. Blocking findings loop back to the worker under
    * decideReviewLoop's policy; advisory findings never block.
    */
-  async reviewLoop(card, worktree) {
-    const train = this.trainFor(card);
+  async reviewLoop(card, worktree, repoDir = this.repoDir) {
+    const train = this.trainFor(card, repoDir);
     let round = card.reviewRound || 0;
     let previousKeys = card.reviewKeys || [];
     const startedAt = Date.now();
@@ -184,10 +185,11 @@ export class WorkerRunner {
       throw new Error(`card ${id} deps not merged: ${unmet.join(", ")}`);
     }
     const branch = `task/${id}`;
+    const repoDir = await this.resolveRepoDir(card);
     let baseSha = card.baseSha;
     if (!baseSha) {
       try {
-        baseSha = await git(this.repoDir, ["rev-parse", "main"]);
+        baseSha = await git(repoDir, ["rev-parse", "main"]);
       } catch {
         baseSha = null;
       }
@@ -199,22 +201,22 @@ export class WorkerRunner {
 
     try {
       try {
-        await git(this.repoDir, ["rev-parse", "--git-dir"]);
+        await git(repoDir, ["rev-parse", "--git-dir"]);
       } catch {
-        const reason = `working folder ${this.repoDir} is not a git repository — board cards need one (point PIDESK_MINI_CWD at a repo)`;
+        const reason = `working folder ${repoDir} is not a git repository — board cards need one (point PIDESK_MINI_CWD at a repo)`;
         await this.board.setStatus(id, "failed", { failReason: reason });
         return { status: "failed", reason: "not-a-git-repo" };
       }
       fs.mkdirSync(this.workRoot, { recursive: true });
-      const registered = (await git(this.repoDir, ["worktree", "list", "--porcelain"]).catch(() => ""))
+      const registered = (await git(repoDir, ["worktree", "list", "--porcelain"]).catch(() => ""))
         .split("\n")
         .some((line) => line === `worktree ${worktree}`);
       if (!registered) {
         try {
-          await git(this.repoDir, ["worktree", "add", "-b", branch, worktree, baseSha]);
+          await git(repoDir, ["worktree", "add", "-b", branch, worktree, baseSha]);
         } catch {
           // retry after a crash: the branch already exists, reuse it as-is
-          await git(this.repoDir, ["worktree", "add", worktree, branch]);
+          await git(repoDir, ["worktree", "add", worktree, branch]);
         }
       }
       const report = await this.runAgentSession({
@@ -235,7 +237,7 @@ export class WorkerRunner {
         return { status: "failed", reason: "no-commits" };
       }
 
-      const review = await this.reviewLoop(card, worktree);
+      const review = await this.reviewLoop(card, worktree, repoDir);
       if (!review.ok) {
         const detail = review.findings
           .filter((f) => f.severity === "blocking")
@@ -248,11 +250,11 @@ export class WorkerRunner {
         return { status: "blocked", reason: "red-team-escalated", findings: review.findings };
       }
 
-      const merge = await this.trainFor(card).attemptMerge({ branch, scope: card.scope, title: card.title });
+      const merge = await this.trainFor(card, repoDir).attemptMerge({ branch, scope: card.scope, title: card.title });
       if (merge.status === "merged") {
         await this.board.setStatus(id, "review", { report });
         await this.board.setStatus(id, "merged", { report });
-        await git(this.repoDir, ["branch", "-D", branch]).catch(() => {});
+        await git(repoDir, ["branch", "-D", branch]).catch(() => {});
         return { status: "merged", mergeCommit: merge.mergeCommit };
       }
       if (merge.status === "scope-violation") {
@@ -273,11 +275,11 @@ export class WorkerRunner {
         return { status: "blocked", reason: "tests-failed" };
       }
       // conflict -> phase B merger agent
-      const resolved = await this.runMerger(card, merge);
+      const resolved = await this.runMerger(card, merge, repoDir);
       if (resolved) {
         await this.board.setStatus(id, "review", { report });
         await this.board.setStatus(id, "merged", { report });
-        await git(this.repoDir, ["branch", "-D", branch]).catch(() => {});
+        await git(repoDir, ["branch", "-D", branch]).catch(() => {});
         return { status: "merged", via: "merger", mergeCommit: resolved };
       }
       await this.escalate(card, "merge-conflict", merge.conflictedFiles, `unresolvable conflicts in: ${merge.conflictedFiles.join(", ")}`);
@@ -289,17 +291,17 @@ export class WorkerRunner {
       }
       return { status: "failed", reason: err.message };
     } finally {
-      await git(this.repoDir, ["worktree", "remove", "--force", worktree]).catch(() => {
+      await git(repoDir, ["worktree", "remove", "--force", worktree]).catch(() => {
         fs.rmSync(worktree, { recursive: true, force: true });
       });
     }
   }
 
   /** Phase B: a fresh agent session inside a conflicted merge worktree. */
-  async runMerger(card, merge) {
+  async runMerger(card, merge, repoDir = this.repoDir) {
     const dir = fs.mkdtempSync(path.join(this.workRoot, "..", "merger-"));
     try {
-      await git(this.repoDir, ["worktree", "add", "--detach", dir, "main"]);
+      await git(repoDir, ["worktree", "add", "--detach", dir, "main"]);
       let conflicted = false;
       try {
         await git(dir, ["merge", "--no-ff", "--no-edit", merge.branch]);
@@ -342,17 +344,17 @@ export class WorkerRunner {
         await git(dir, ["merge", "--abort"]).catch(() => {});
         return null; // not actually a merge commit: refuse to advance the base
       }
-      const current = await git(this.repoDir, ["branch", "--show-current"]).catch(() => "");
-      const dirty = current === "main" ? await git(this.repoDir, ["status", "--porcelain"]) : "x";
-      await git(this.repoDir, ["update-ref", "refs/heads/main", mergeCommit]);
+      const current = await git(repoDir, ["branch", "--show-current"]).catch(() => "");
+      const dirty = current === "main" ? await git(repoDir, ["status", "--porcelain"]) : "x";
+      await git(repoDir, ["update-ref", "refs/heads/main", mergeCommit]);
       if (current === "main" && !dirty) {
-        await git(this.repoDir, ["reset", "--hard", "-q", mergeCommit]).catch(() => {});
+        await git(repoDir, ["reset", "--hard", "-q", mergeCommit]).catch(() => {});
       }
       return mergeCommit;
     } catch {
       return null;
     } finally {
-      await git(this.repoDir, ["worktree", "remove", "--force", dir]).catch(() => {
+      await git(repoDir, ["worktree", "remove", "--force", dir]).catch(() => {
         fs.rmSync(dir, { recursive: true, force: true });
       });
     }

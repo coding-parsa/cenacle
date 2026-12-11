@@ -152,6 +152,7 @@ export function boardView(cards = []) {
     status: card.status,
     scopeLabel: (card.scope || []).join(", "),
     branch: card.branch || "",
+    botId: card.botId || "",
     failReason: card.failReason || "",
     runnable: card.status === "queued",
     requeueable: card.status === "blocked" || card.status === "failed",

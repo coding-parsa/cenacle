@@ -100,7 +100,7 @@ export class BoardStore {
     if (!this.loaded) await this.load();
     const {
       title, goal, scope, deps = [], tier = "standard", type = "task", baseSha = null,
-      acceptance = [], verifyCommand = null,
+      acceptance = [], verifyCommand = null, botId = null,
     } = input;
     if (!title || !String(title).trim()) throw new BoardError("card title is required");
     if (!goal || !String(goal).trim()) throw new BoardError("card goal is required");
@@ -126,6 +126,7 @@ export class BoardStore {
       goal: String(goal).trim(),
       scope: scope.map((s) => String(s).replace(/^\.\//, "")),
       deps: [...new Set(deps)],
+      botId: botId ? String(botId) : null,
       acceptance: Array.isArray(acceptance) ? acceptance.map((a) => String(a)) : [],
       verifyCommand: Array.isArray(verifyCommand) && verifyCommand.length ? verifyCommand.map(String) : null,
       tier,

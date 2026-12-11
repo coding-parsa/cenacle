@@ -413,6 +413,25 @@ test("two concurrent runs of the same card: exactly one executes", async () => {
   assert.equal(fs.readFileSync(path.join(ctx.repo, "b.txt"), "utf8"), "raced\n");
 });
 
+test("a card bound to a bot executes in that bot's repo, not the main one", async () => {
+  const ctx = fixture();
+  const other = path.join(ctx.dir, "other-repo");
+  fs.mkdirSync(other);
+  git(other, ["init", "-q", "-b", "main"]);
+  git(other, ["config", "user.email", "t@example.com"]);
+  git(other, ["config", "user.name", "Tester"]);
+  fs.writeFileSync(path.join(other, "seed.txt"), "seed\n");
+  git(other, ["add", "."]);
+  git(other, ["commit", "-qm", "base"]);
+  const card = await ctx.board.createCard({ title: "Other repo", goal: "g", scope: ["made.txt"], botId: "b9" });
+  const runner = runnerFor(ctx, { worker: { onPrompt: write("made.txt", "made in other\n") } });
+  runner.resolveRepoDir = async (c) => (c.botId === "b9" ? other : ctx.repo);
+  const result = await runner.runCard(card.id);
+  assert.equal(result.status, "merged");
+  assert.equal(fs.readFileSync(path.join(other, "made.txt"), "utf8"), "made in other\n");
+  assert.equal(fs.existsSync(path.join(ctx.repo, "made.txt")), false);
+});
+
 test("running a non-queued card throws instead of double-running", async () => {
   const ctx = fixture();
   const card = await ctx.board.createCard({ title: "Once", goal: "g", scope: ["b.txt"] });

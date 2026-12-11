@@ -380,6 +380,7 @@ async function loadBoard() {
     );
     row.append(head, el("div", "card-scope", card.scopeLabel));
     if (card.branch) row.append(el("div", "card-branch", card.branch));
+    if (card.botId) row.append(el("div", "card-branch", `bot: ${card.botId}`));
     if (card.failReason) row.append(el("div", "card-fail", card.failReason));
     if (card.runnable) {
       const run = el("button", null, "run");

@@ -124,6 +124,10 @@ const runner = new WorkerRunner({
       extension: routerOn ? path.join(here, "extensions", "auto-router.js") : null,
       env: { HOME: env.HOME || os.homedir(), PI_ROUTER_CHAIN: chainForTier(tier, env) },
     }),
+  resolveRepoDir: async (card) => {
+    if (!card.botId) return engine.opts.cwd;
+    return botStore.getBot(card.botId).path;
+  },
 });
 const guardedRunner = {
   isBusy: () => runnerBusy,

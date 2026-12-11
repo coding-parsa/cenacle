@@ -248,6 +248,9 @@ export function createHttpServer({
         return sendJson(res, err.status || 400, { error: err.message });
       }
       try {
+        if (body.botId && bots && !bots.listBots().some((b) => b.id === body.botId || b.name === body.botId)) {
+          return sendJson(res, 400, { error: `unknown bot: ${body.botId}` });
+        }
         const baseSha = body.baseSha || (await getBaseSha());
         const card = await board.createCard({ ...body, baseSha });
         return sendJson(res, 201, { card });
