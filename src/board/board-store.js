@@ -189,6 +189,16 @@ export class BoardStore {
     return swept;
   }
 
+  /** Bookkeeping fields without a status transition (review rounds etc). */
+  async updateCard(id, fields = {}) {
+    if (!this.loaded) await this.load();
+    const card = this.cards.find((c) => c.id === id);
+    if (!card) throw new BoardError(`card not found: ${id}`);
+    Object.assign(card, fields, { updatedAt: this.now() });
+    this.save();
+    return structuredClone(card);
+  }
+
   /** Merged deps satisfied and no running card overlapping the scope. */
   nextRunnable() {
     const byId = new Map(this.cards.map((c) => [c.id, c]));

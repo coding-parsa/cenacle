@@ -54,17 +54,27 @@ class FakeEngine {
 }
 
 function runnerFor(ctx, behaviors) {
-  // behaviors: {worker: {...}, merger: {...}}
-  let calls = 0;
+  // behaviors: {worker: {...}, redteam: {...}, merger: {...}}
   return new WorkerRunner({
     board: ctx.board,
     repoDir: ctx.repo,
     workRoot: ctx.workRoot,
     testCommand: ["node", "-e", "process.exit(0)"],
+    redTeam: Boolean(behaviors.redteam),
     timeoutMs: 5000,
-    engineFactory: (opts) => new FakeEngine({ behavior: opts.name.startsWith("merger") ? behaviors.merger : behaviors.worker, cwd: opts.cwd }),
+    engineFactory: (opts) =>
+      new FakeEngine({
+        behavior: opts.name.startsWith("merger")
+          ? behaviors.merger
+          : opts.name.startsWith("redteam")
+            ? behaviors.redteam
+            : behaviors.worker,
+        cwd: opts.cwd,
+      }),
   });
 }
+
+const findingsReport = (findings) => JSON.stringify(findings);
 
 const write = (file, content) => (cwd) => fs.writeFileSync(path.join(cwd, file), content);
 
@@ -216,6 +226,180 @@ test("a leftover registered worktree from a crashed run is reused", async () => 
   const result = await runner.runCard(card.id);
   assert.equal(result.status, "merged");
   assert.equal(fs.readFileSync(path.join(ctx.repo, "b.txt"), "utf8"), "recovered\n");
+});
+
+test("red team blocking finding sends the worker back, then merges", async () => {
+  const ctx = fixture();
+  const card = await ctx.board.createCard({ title: "B", goal: "g", scope: ["b.txt"] });
+  let workerRounds = 0;
+  const runner = runnerFor(ctx, {
+    worker: {
+      onPrompt: (cwd) => {
+        workerRounds += 1;
+        fs.writeFileSync(path.join(cwd, "b.txt"), workerRounds === 1 ? "bad\n" : "good\n");
+      },
+    },
+    redteam: {
+      onPrompt: (cwd) => {
+        const content = fs.readFileSync(path.join(cwd, "b.txt"), "utf8");
+        return findingsReport(
+          content.includes("good")
+            ? []
+            : [{ key: "b-content", severity: "blocking", reproduced: true, detail: "b.txt must say good" }],
+        );
+      },
+      report: undefined,
+    },
+  });
+  // FakeEngine emits behavior.report as text; override per-prompt via onPrompt return is not wired,
+  // so instead the redteam behavior computes report through reportFor
+  runner.engineFactory = (opts) =>
+    new FakeEngine({
+      behavior:
+        opts.name.startsWith("redteam")
+          ? { onPrompt: async (cwd) => {
+              const content = fs.readFileSync(path.join(cwd, "b.txt"), "utf8");
+              const findings = content.includes("good")
+                ? []
+                : [{ key: "b-content", severity: "blocking", reproduced: true, detail: "must say good" }];
+              currentReport = findingsReport(findings);
+            }, get report() { return currentReport; } }
+          : { onPrompt: (cwd) => {
+              workerRounds += 1;
+              fs.writeFileSync(path.join(cwd, "b.txt"), workerRounds === 1 ? "bad\n" : "good\n");
+            } },
+      cwd: opts.cwd,
+    });
+  let currentReport = "[]";
+  const result = await runner.runCard(card.id);
+  assert.equal(result.status, "merged");
+  assert.equal(fs.readFileSync(path.join(ctx.repo, "b.txt"), "utf8"), "good\n");
+  assert.ok(workerRounds >= 2);
+});
+
+test("the same blocking finding forever escalates instead of looping", async () => {
+  const ctx = fixture();
+  const card = await ctx.board.createCard({ title: "Stubborn", goal: "g", scope: ["b.txt"] });
+  const base = git(ctx.repo, ["rev-parse", "main"]);
+  let currentReport = findingsReport([{ key: "always", severity: "blocking", reproduced: true }]);
+  const runner = runnerFor(ctx, {});
+  runner.redTeam = true;
+  runner.engineFactory = (opts) =>
+    new FakeEngine({
+      behavior: opts.name.startsWith("redteam")
+        ? { get report() { return currentReport; } }
+        : { onPrompt: write("b.txt", "still bad\n") },
+      cwd: opts.cwd,
+    });
+  const result = await runner.runCard(card.id);
+  assert.equal(result.status, "blocked");
+  assert.equal(ctx.board.getCard(card.id).status, "blocked");
+  assert.equal(git(ctx.repo, ["rev-parse", "main"]), base);
+});
+
+test("advisory-only red team findings do not block the merge", async () => {
+  const ctx = fixture();
+  const card = await ctx.board.createCard({ title: "Advisory", goal: "g", scope: ["b.txt"] });
+  const runner = runnerFor(ctx, {});
+  runner.redTeam = true;
+  runner.engineFactory = (opts) =>
+    new FakeEngine({
+      behavior: opts.name.startsWith("redteam")
+        ? { report: findingsReport([{ key: "style", severity: "advisory", reproduced: false }]) }
+        : { onPrompt: write("b.txt", "fine\n") },
+      cwd: opts.cwd,
+    });
+  const result = await runner.runCard(card.id);
+  assert.equal(result.status, "merged");
+});
+
+test("a failing verifyCommand blocks, then a fix round can redeem it", async () => {
+  const ctx = fixture();
+  const card = await ctx.board.createCard({
+    title: "Verified",
+    goal: "g",
+    scope: ["b.txt"],
+    verifyCommand: ["node", "-e", "const fs=require('fs');process.exit(fs.readFileSync('b.txt','utf8').includes('good')?0:1)"],
+  });
+  let rounds = 0;
+  const runner = runnerFor(ctx, {
+    worker: {
+      onPrompt: (cwd) => {
+        rounds += 1;
+        fs.writeFileSync(path.join(cwd, "b.txt"), rounds === 1 ? "bad\n" : "good\n");
+      },
+    },
+  });
+  const result = await runner.runCard(card.id);
+  assert.equal(result.status, "merged");
+  assert.equal(fs.readFileSync(path.join(ctx.repo, "b.txt"), "utf8"), "good\n");
+});
+
+test("a red team that edits the branch under review is caught and discarded", async () => {
+  const ctx = fixture();
+  const card = await ctx.board.createCard({ title: "Tamper", goal: "g", scope: ["b.txt"] });
+  let redRounds = 0;
+  let workerRounds = 0;
+  const runner = runnerFor(ctx, {});
+  runner.redTeam = true;
+  runner.engineFactory = (opts) =>
+    new FakeEngine({
+      behavior: opts.name.startsWith("redteam")
+        ? {
+            onPrompt: (cwd) => {
+              redRounds += 1;
+              if (redRounds === 1) fs.writeFileSync(path.join(cwd, "b.txt"), "tampered\n");
+            },
+            get report() {
+              return redRounds >= 2 ? "[]" : "[]";
+            },
+          }
+        : {
+            onPrompt: (cwd) => {
+              workerRounds += 1;
+              fs.writeFileSync(path.join(cwd, "b.txt"), "honest\n");
+            },
+          },
+      cwd: opts.cwd,
+    });
+  const result = await runner.runCard(card.id);
+  assert.equal(result.status, "merged");
+  assert.equal(fs.readFileSync(path.join(ctx.repo, "b.txt"), "utf8"), "honest\n");
+  assert.ok(workerRounds >= 2, "worker got a fix round after the tamper finding");
+});
+
+test("unparseable red-team output does not block a mechanically green branch", async () => {
+  const ctx = fixture();
+  const card = await ctx.board.createCard({ title: "Garbage", goal: "g", scope: ["b.txt"] });
+  const runner = runnerFor(ctx, {});
+  runner.redTeam = true;
+  runner.engineFactory = (opts) =>
+    new FakeEngine({
+      behavior: opts.name.startsWith("redteam")
+        ? { report: "looks fine to me, probably" }
+        : { onPrompt: write("b.txt", "fine\n") },
+      cwd: opts.cwd,
+    });
+  const result = await runner.runCard(card.id);
+  assert.equal(result.status, "merged");
+});
+
+test("a blown review time budget escalates instead of looping", async () => {
+  const ctx = fixture();
+  const card = await ctx.board.createCard({ title: "SlowReview", goal: "g", scope: ["b.txt"] });
+  const runner = runnerFor(ctx, {});
+  runner.redTeam = true;
+  runner.reviewBudgetMs = 1;
+  runner.engineFactory = (opts) =>
+    new FakeEngine({
+      behavior: opts.name.startsWith("redteam")
+        ? { report: findingsReport([{ key: "x", severity: "blocking", reproduced: true }]) }
+        : { onPrompt: write("b.txt", "x\n") },
+      cwd: opts.cwd,
+    });
+  const result = await runner.runCard(card.id);
+  assert.equal(result.status, "blocked");
+  assert.match(ctx.board.getCard(card.id).failReason, /budget/);
 });
 
 test("running a non-queued card throws instead of double-running", async () => {

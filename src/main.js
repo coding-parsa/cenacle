@@ -108,6 +108,7 @@ const runner = new WorkerRunner({
   repoDir: engine.opts.cwd,
   workRoot: path.join(dataDir, "worktrees"),
   testCommand,
+  redTeam: true,
   engineFactory: ({ name, cwd }) =>
     new PiEngine({
       name,

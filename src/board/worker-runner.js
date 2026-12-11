@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
 import { MergeTrain } from "../merge/merge-train.js";
+import { decideReviewLoop } from "./review-loop.js";
 
 const execFileP = promisify(execFile);
 
@@ -31,14 +32,140 @@ export class WorkerRunner {
    *   engineFactory: (opts: {name: string, cwd: string, tier: string}) => object,
    *   workRoot?: string, testCommand?: string[]|null, timeoutMs?: number}} opts
    */
-  constructor({ board, repoDir, engineFactory, workRoot, testCommand = null, timeoutMs = 15 * 60_000 }) {
+  constructor({
+    board, repoDir, engineFactory, workRoot, testCommand = null, timeoutMs = 15 * 60_000,
+    redTeam = false, reviewBudgetMs = 30 * 60_000,
+  }) {
     this.board = board;
     this.repoDir = repoDir;
     this.engineFactory = engineFactory;
     this.workRoot = workRoot || path.join(repoDir, ".worktrees");
     this.testCommand = testCommand;
     this.timeoutMs = timeoutMs;
+    this.redTeam = redTeam;
+    this.reviewBudgetMs = reviewBudgetMs;
     this.train = new MergeTrain({ repoDir, testCommand });
+  }
+
+  trainFor(card) {
+    const command = card.verifyCommand || this.testCommand;
+    return command === this.testCommand ? this.train : new MergeTrain({ repoDir: this.repoDir, testCommand: command });
+  }
+
+  workerPrompt(card, findings = []) {
+    const lines = [
+      `You are a worker on card ${card.id}: ${card.title}`,
+      `Goal: ${card.goal}`,
+      `You may only change files under: ${card.scope.join(", ")}`,
+    ];
+    if (card.acceptance?.length) lines.push(`Acceptance criteria:\n${card.acceptance.map((a) => `- ${a}`).join("\n")}`);
+    if (findings.length) {
+      lines.push(
+        "A reviewer found these blocking problems in your previous attempt. Fix them:",
+        ...findings.map((f) => `- [${f.key}] ${f.detail || ""}`),
+      );
+    }
+    lines.push("Make the change, run the project's tests if there are any, then reply with a short report.");
+    return lines.join("\n");
+  }
+
+  parseFindings(text) {
+    if (!text) return [];
+    const start = text.indexOf("[");
+    const end = text.lastIndexOf("]");
+    if (start < 0 || end <= start) return [];
+    try {
+      const parsed = JSON.parse(text.slice(start, end + 1));
+      if (!Array.isArray(parsed)) return [];
+      return parsed
+        .filter((f) => f && typeof f.key === "string" && f.key)
+        .map((f) => ({
+          key: String(f.key),
+          severity: f.severity === "blocking" ? "blocking" : "advisory",
+          reproduced: f.reproduced === true,
+          detail: String(f.detail || ""),
+        }));
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Red-team gate: mechanical verify first, then (optionally) a read-only
+   * reviewer agent. Blocking findings loop back to the worker under
+   * decideReviewLoop's policy; advisory findings never block.
+   */
+  async reviewLoop(card, worktree) {
+    const train = this.trainFor(card);
+    let round = card.reviewRound || 0;
+    let previousKeys = card.reviewKeys || [];
+    const startedAt = Date.now();
+    for (;;) {
+      const findings = [];
+      if (train.testCommand) {
+        const output = await train.runTests(worktree);
+        if (output !== null) {
+          findings.push({ key: "verify-command", severity: "blocking", reproduced: true, detail: output });
+        }
+      }
+      if (this.redTeam) {
+        const beforeSha = await git(worktree, ["rev-parse", "HEAD"]).catch(() => "");
+        const beforeStatus = await git(worktree, ["status", "--porcelain"]).catch(() => "");
+        const report = await this.runAgentSession({
+          name: `redteam-${card.id}`,
+          cwd: worktree,
+          tier: card.tier,
+          prompt: [
+            `You are a red-team reviewer for card ${card.id}: ${card.title}. Goal: ${card.goal}`,
+            "Inspect the diff against the base branch (git diff) and the changed files. Hunt for bugs, security holes, and edge cases that break the acceptance criteria:",
+            ...(card.acceptance?.length ? card.acceptance.map((a) => `- ${a}`) : ["- (no explicit acceptance criteria)"]),
+            "You are READ-ONLY: do not edit any file. Reply with ONLY a JSON array of findings: [{\"key\":\"short-id\",\"severity\":\"blocking|advisory\",\"reproduced\":true|false,\"detail\":\"what and how to reproduce\"}]. Empty array if clean.",
+          ].join("\n"),
+        });
+        findings.push(...this.parseFindings(report));
+        const afterSha = await git(worktree, ["rev-parse", "HEAD"]).catch(() => "");
+        const afterStatus = await git(worktree, ["status", "--porcelain"]).catch(() => "");
+        if (afterSha !== beforeSha || afterStatus !== beforeStatus) {
+          await git(worktree, ["checkout", "--", "."]).catch(() => {});
+          await git(worktree, ["clean", "-fd"]).catch(() => {});
+          findings.push({
+            key: "redteam-modified-branch",
+            severity: "blocking",
+            reproduced: true,
+            detail: "reviewer changed the branch under review; its changes were discarded",
+          });
+        }
+      }
+      const deduped = [...new Map(findings.map((f) => [f.key, f])).values()];
+      const decision = decideReviewLoop({
+        round,
+        findings: deduped,
+        previousBlockingKeys: previousKeys,
+        elapsedMs: Date.now() - startedAt,
+        budgetMs: this.reviewBudgetMs,
+      });
+      await this.board.updateCard(card.id, {
+        reviewRound: round,
+        reviewKeys: decision.blockingKeys,
+        reviewFindings: deduped,
+      });
+      if (decision.action === "pass") return { ok: true, findings: deduped };
+      if (decision.action === "escalate") return { ok: false, reason: decision.reason, findings: deduped };
+      const blocking = deduped.filter((f) => decision.blockingKeys.includes(f.key));
+      await this.runAgentSession({
+        name: `worker-${card.id}`,
+        cwd: worktree,
+        tier: card.tier,
+        prompt: this.workerPrompt(card, blocking),
+      });
+      const dirty = await git(worktree, ["status", "--porcelain"]);
+      if (dirty) {
+        await git(worktree, ["add", "-A"]);
+        await git(worktree, ["commit", "-qm", `${card.id}: fix round ${decision.nextRound}`]);
+      }
+      previousKeys = decision.blockingKeys;
+      round = decision.nextRound;
+    }
   }
 
   async runCard(id) {
@@ -87,12 +214,7 @@ export class WorkerRunner {
         name: `worker-${id}`,
         cwd: worktree,
         tier: card.tier,
-        prompt: [
-          `You are a worker on card ${id}: ${card.title}`,
-          `Goal: ${card.goal}`,
-          `You may only change files under: ${card.scope.join(", ")}`,
-          "Make the change, run the project's tests if there are any, then reply with a short report of what you did.",
-        ].join("\n"),
+        prompt: this.workerPrompt(card),
       });
 
       const dirty = await git(worktree, ["status", "--porcelain"]);
@@ -106,7 +228,20 @@ export class WorkerRunner {
         return { status: "failed", reason: "no-commits" };
       }
 
-      const merge = await this.train.attemptMerge({ branch, scope: card.scope, title: card.title });
+      const review = await this.reviewLoop(card, worktree);
+      if (!review.ok) {
+        const detail = review.findings
+          .filter((f) => f.severity === "blocking")
+          .map((f) => `${f.key}: ${f.detail || ""}`)
+          .join("\n");
+        await this.board.setStatus(id, "blocked", {
+          failReason: `red-team escalated: ${review.reason}${detail ? `\n${detail}` : ""}`,
+          report,
+        });
+        return { status: "blocked", reason: "red-team-escalated", findings: review.findings };
+      }
+
+      const merge = await this.trainFor(card).attemptMerge({ branch, scope: card.scope, title: card.title });
       if (merge.status === "merged") {
         await this.board.setStatus(id, "review", { report });
         await this.board.setStatus(id, "merged", { report });
