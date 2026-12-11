@@ -246,6 +246,9 @@ export function createHttpServer({
       if (req.method !== "GET") return methodNotAllowed(res, "GET");
       return sendJson(res, 200, { sessions: service.listSessions() });
     }
+    const busyCard = () =>
+      board?.listCards().find((c) => c.status === "running" || c.status === "review") || null;
+
     if (pathname === "/api/sessions/switch") {
       if (req.method !== "POST") return methodNotAllowed(res, "POST");
       let body;
@@ -257,8 +260,13 @@ export function createHttpServer({
       if (!body.file || typeof body.file !== "string") {
         return sendJson(res, 400, { error: "file is required" });
       }
+      const busy = busyCard();
+      if (busy) {
+        return sendJson(res, 409, { error: `card ${busy.id} is ${busy.status} — let it finish before switching sessions` });
+      }
       try {
         const result = await service.switchSession(body.file);
+        if (!result.cancelled && onSessionReset) await onSessionReset();
         return sendJson(res, 200, { ok: true, cancelled: !!result.cancelled });
       } catch (err) {
         return sendJson(res, /busy/.test(err.message) ? 409 : 400, { error: err.message });
@@ -344,9 +352,9 @@ export function createHttpServer({
     }
     if (pathname === "/api/new-session") {
       if (req.method !== "POST") return methodNotAllowed(res, "POST");
-      const busyCard = board?.listCards().find((c) => c.status === "running" || c.status === "review");
-      if (busyCard) {
-        return sendJson(res, 409, { error: `card ${busyCard.id} is ${busyCard.status} — let it finish before starting a new chat` });
+      const busy = busyCard();
+      if (busy) {
+        return sendJson(res, 409, { error: `card ${busy.id} is ${busy.status} — let it finish before starting a new chat` });
       }
       try {
         const result = await service.newSession();

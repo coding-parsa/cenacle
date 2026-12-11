@@ -469,12 +469,18 @@ async function loadBots() {
   const data = await response.json().catch(() => null);
   list.replaceChildren();
   const filterSelect = document.getElementById("board-filter");
-  const previous = filterSelect.value;
-  filterSelect.replaceChildren(new Option("all bots", ""), new Option("main repo", "__main"));
-  for (const bot of (data && data.bots) || []) {
-    filterSelect.append(new Option(bot.name, bot.id));
+  const signature = (data && data.bots ? data.bots.map((b) => b.id).join(",") : "");
+  if (filterSelect.dataset.signature !== signature) {
+    // rebuild only when the bot set changed — rebuilding every poll would
+    // slam the dropdown shut under the user's finger
+    const previous = filterSelect.value;
+    filterSelect.replaceChildren(new Option("all bots", ""), new Option("main repo", "__main"));
+    for (const bot of (data && data.bots) || []) {
+      filterSelect.append(new Option(bot.name, bot.id));
+    }
+    filterSelect.value = [...filterSelect.options].some((o) => o.value === previous) ? previous : "";
+    filterSelect.dataset.signature = signature;
   }
-  filterSelect.value = [...filterSelect.options].some((o) => o.value === previous) ? previous : "";
   for (const bot of (data && data.bots) || []) {
     const row = el("li", `session-row${bot.id === currentBotId ? " active" : ""}`);
     row.title = bot.path;

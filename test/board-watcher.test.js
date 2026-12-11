@@ -42,6 +42,37 @@ test("cards already terminal at startup are not reported", async () => {
   assert.deepEqual(watcher.scan(), []);
 });
 
+test("a failed card requeued and merged is reported again", async () => {
+  const { board, a } = await setup();
+  const watcher = new BoardWatcher({ board });
+  watcher.markInitial();
+  await board.setStatus(a.id, "running");
+  await board.setStatus(a.id, "failed", { failReason: "boom" });
+  assert.equal(watcher.scan().length, 1);
+  await board.setStatus(a.id, "queued");
+  await board.setStatus(a.id, "running");
+  await board.setStatus(a.id, "review");
+  await board.setStatus(a.id, "merged");
+  assert.deepEqual(watcher.scan().map((c) => c.id), [a.id]);
+});
+
+test("wakes per card are capped so a retry loop cannot spin forever", async () => {
+  const { board, a } = await setup();
+  const watcher = new BoardWatcher({ board, maxReportsPerCard: 2 });
+  watcher.markInitial();
+  await board.setStatus(a.id, "running");
+  await board.setStatus(a.id, "failed", { failReason: "x" });
+  assert.equal(watcher.scan().length, 1);
+  await board.setStatus(a.id, "queued");
+  await board.setStatus(a.id, "running");
+  await board.setStatus(a.id, "failed", { failReason: "y" });
+  assert.equal(watcher.scan().length, 1);
+  await board.setStatus(a.id, "queued");
+  await board.setStatus(a.id, "running");
+  await board.setStatus(a.id, "failed", { failReason: "z" });
+  assert.deepEqual(watcher.scan(), []); // cap reached: silent now
+});
+
 test("a requeued-then-remerged card is reported again (new updatedAt)", async () => {
   const { board, a } = await setup();
   const watcher = new BoardWatcher({ board });

@@ -1,27 +1,44 @@
 // BoardWatcher: remembers which terminal card states it has already
 // reported, so the director is woken exactly once per card completion —
-// including a card that was requeued and merged again later.
+// including a card that was requeued and merged again later (a
+// non-terminal sighting clears the memory). Reports per card are capped
+// so a retry loop can never wake the director forever.
 
 const TERMINAL = new Set(["merged", "failed", "blocked"]);
 
+// updatedAt alone collides when transitions land in the same millisecond;
+// the reason distinguishes a fresh failure from the one already reported.
+const keyOf = (card) => `${card.status}@${card.updatedAt}@${card.failReason || ""}`;
+
 export class BoardWatcher {
-  constructor({ board }) {
+  constructor({ board, maxReportsPerCard = 3 }) {
     this.board = board;
-    this.seen = new Map(); // card id -> updatedAt last reported
+    this.maxReportsPerCard = maxReportsPerCard;
+    this.seen = new Map(); // card id -> "status@updatedAt" last reported
+    this.counts = new Map(); // card id -> reports issued
   }
 
   markInitial() {
     for (const card of this.board.listCards()) {
-      if (TERMINAL.has(card.status)) this.seen.set(card.id, card.updatedAt);
+      if (TERMINAL.has(card.status)) {
+        this.seen.set(card.id, keyOf(card));
+      }
     }
   }
 
   scan() {
     const fresh = [];
     for (const card of this.board.listCards()) {
-      if (!TERMINAL.has(card.status)) continue;
-      if (this.seen.get(card.id) === card.updatedAt) continue;
-      this.seen.set(card.id, card.updatedAt);
+      if (!TERMINAL.has(card.status)) {
+        this.seen.delete(card.id); // alive again: next terminal state is news
+        continue;
+      }
+      const key = keyOf(card);
+      if (this.seen.get(card.id) === key) continue;
+      this.seen.set(card.id, key);
+      const count = this.counts.get(card.id) || 0;
+      if (count >= this.maxReportsPerCard) continue;
+      this.counts.set(card.id, count + 1);
       fresh.push(card);
     }
     return fresh;

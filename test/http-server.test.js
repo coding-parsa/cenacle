@@ -378,6 +378,41 @@ test("a bot-bound card stamps the bot repo HEAD as its base, not the main repo's
   await server.stop();
 });
 
+test("switching sessions also resets the board, and refuses while a card runs", async () => {
+  const service = fakeService();
+  let switches = 0;
+  service.switchSession = async () => {
+    switches += 1;
+    return { cancelled: false };
+  };
+  const cards = [{ id: "t1", status: "queued" }];
+  let resets = 0;
+  const { server, url } = await makeServer(service, {
+    board: { listCards: () => structuredClone(cards) },
+    onSessionReset: async () => {
+      resets += 1;
+      cards.length = 0;
+    },
+  });
+  const json = { "content-type": "application/json" };
+  const ok = await fetch(`${url}/api/sessions/switch`, {
+    method: "POST",
+    headers: json,
+    body: JSON.stringify({ file: "/tmp/s/a.jsonl" }),
+  });
+  assert.equal(ok.status, 200);
+  assert.equal(resets, 1);
+  cards.push({ id: "t2", status: "running" });
+  const blocked = await fetch(`${url}/api/sessions/switch`, {
+    method: "POST",
+    headers: json,
+    body: JSON.stringify({ file: "/tmp/s/a.jsonl" }),
+  });
+  assert.equal(blocked.status, 409);
+  assert.equal(switches, 1);
+  await server.stop();
+});
+
 test("a bad body is 400 and an empty message is 400", async () => {
   const { server, url } = await makeServer();
   const bad = await fetch(`${url}/api/prompt`, { method: "POST", body: "{" });
