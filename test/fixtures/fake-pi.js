@@ -19,6 +19,7 @@ let runTimer = null;
 let model = { id: "fake-model", name: "Fake One", provider: "fake" };
 let thinkingLevel = "off";
 const queued = { steering: [], followUp: [] };
+let freshSession = false;
 const queueUpdate = () => out({ type: "queue_update", steering: [...queued.steering], followUp: [...queued.followUp] });
 
 function respond(cmd, data, success = true, error) {
@@ -119,7 +120,19 @@ function handle(cmd) {
     return;
   }
   if (cmd.type === "get_messages") {
-    respond(cmd, { messages: historyMessages() });
+    respond(cmd, { messages: freshSession ? [] : historyMessages() });
+    return;
+  }
+  if (cmd.type === "new_session") {
+    if (process.env.FAKE_NEW_CANCELLED === "1") {
+      respond(cmd, { cancelled: true });
+      return;
+    }
+    freshSession = true;
+    queued.steering.length = 0;
+    queued.followUp.length = 0;
+    respond(cmd, { cancelled: false });
+    queueUpdate();
     return;
   }
   if (cmd.type === "get_available_models") {

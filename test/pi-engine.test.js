@@ -152,6 +152,19 @@ test("steer and clear_queue round-trip through pi", async () => {
   assert.ok(cmds.includes("steer") && cmds.includes("clear_queue"));
 });
 
+test("new_session resets history and can be cancelled by pi", async () => {
+  const { engine } = makeEngine();
+  await engine.start();
+  assert.ok((await engine.history()).length > 0);
+  assert.deepEqual(await engine.newSession(), { cancelled: false });
+  assert.deepEqual(await engine.history(), []);
+
+  const cancelled = makeEngine({ env: { FAKE_NEW_CANCELLED: "1" } });
+  await cancelled.engine.start();
+  assert.deepEqual(await cancelled.engine.newSession(), { cancelled: true });
+  assert.ok((await cancelled.engine.history()).length > 0);
+});
+
 test("a prompt while streaming is queued as followUp", async () => {
   const { engine, log } = makeEngine();
   await engine.start();

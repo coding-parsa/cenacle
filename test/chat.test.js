@@ -134,6 +134,18 @@ test("a steering message is marked and does not interrupt the current assistant 
   assert.equal(assistant.blocks[0].text, "working more");
 });
 
+test("session_reset clears messages, queue and status", () => {
+  const s = session();
+  s.addUser("old");
+  s.apply({ type: "turn_started" });
+  s.apply({ type: "queue_update", steering: ["a"], followUp: [] });
+  s.apply({ type: "session_reset" });
+  const snap = s.snapshot();
+  assert.deepEqual(snap.messages, []);
+  assert.deepEqual(snap.queue, { steering: [], followUp: [] });
+  assert.equal(snap.status, "idle");
+});
+
 test("ids are unique and stable across messages", () => {
   const s = session();
   s.addUser("a");

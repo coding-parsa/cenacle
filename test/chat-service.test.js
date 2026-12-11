@@ -39,6 +39,10 @@ function fakeEngine() {
       calls.push(["prompt", text]);
       return { disposition: "started" };
     },
+    async newSession() {
+      calls.push(["newSession"]);
+      return { cancelled: false };
+    },
     async steer(text) {
       calls.push(["steer", text]);
       return { disposition: "queued" };
@@ -124,6 +128,20 @@ test("clearQueue empties the snapshot queue and returns what was removed", async
   assert.deepEqual(cleared, { steering: ["s"], followUp: ["f"] });
   assert.deepEqual(service.snapshot().queue, { steering: [], followUp: [] });
   assert.ok(engine.calls.some((c) => c[0] === "clearQueue"));
+});
+
+test("newSession clears the transcript only when pi accepts", async () => {
+  const { service } = make();
+  service.receive({ type: "user_message", text: "old" });
+  const result = await service.newSession();
+  assert.deepEqual(result, { cancelled: false });
+  assert.deepEqual(service.snapshot().messages, []);
+
+  const cancelled = make();
+  cancelled.engine.newSession = async () => ({ cancelled: true });
+  cancelled.service.receive({ type: "user_message", text: "keep me" });
+  assert.deepEqual(await cancelled.service.newSession(), { cancelled: true });
+  assert.equal(cancelled.service.snapshot().messages.length, 1);
 });
 
 test("abort is forwarded to the engine", async () => {

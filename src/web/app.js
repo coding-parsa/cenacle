@@ -10,6 +10,7 @@ const statusEl = document.getElementById("status");
 const stopBtn = document.getElementById("stop");
 const steerBtn = document.getElementById("steer");
 const clearQueueBtn = document.getElementById("clear-queue");
+const newSessionBtn = document.getElementById("new-session");
 const conn = document.getElementById("conn");
 const modelInput = document.getElementById("model-input");
 const modelList = document.getElementById("model-list");
@@ -113,6 +114,12 @@ input.addEventListener("keydown", (event) => {
 steerBtn.addEventListener("click", () => sendMessage("steer"));
 
 stopBtn.addEventListener("click", () => fetch("/api/abort", { method: "POST" }));
+
+newSessionBtn.addEventListener("click", async () => {
+  if (!window.confirm("Start a new session? The current transcript stays in pi's session file.")) return;
+  await fetch("/api/new-session", { method: "POST" }).catch(() => null);
+  await loadOptions();
+});
 
 clearQueueBtn.addEventListener("click", async () => {
   const response = await fetch("/api/clear-queue", { method: "POST" }).catch(() => null);

@@ -69,6 +69,14 @@ export class ChatService {
     return cleared;
   }
 
+  /** Start a fresh pi session. The old transcript stays on disk in pi's session file. */
+  async newSession() {
+    const result = await this.engine.newSession();
+    if (result && result.cancelled) return { cancelled: true };
+    this.receive({ type: "session_reset" });
+    return { cancelled: false };
+  }
+
   abort() {
     return this.engine.abort();
   }

@@ -92,6 +92,12 @@ export class ChatSession {
    */
   apply(event) {
     switch (event.type) {
+      case "session_reset":
+        this.messages = [];
+        this.queue = { steering: [], followUp: [] };
+        this.status = "idle";
+        this.currentId = null;
+        return;
       case "user_message":
         this.addUser(event.text, { kind: event.kind === "steer" ? "steer" : "text" });
         return;

@@ -12,6 +12,7 @@ function fakeService() {
     prompts: [],
     steered: [],
     clears: 0,
+    news: 0,
     aborts: 0,
     model: null,
     thinking: null,
@@ -39,6 +40,10 @@ function fakeService() {
     async clearQueue() {
       service.clears += 1;
       return { steering: ["a"], followUp: [] };
+    },
+    async newSession() {
+      service.news += 1;
+      return { cancelled: false };
     },
     async abort() {
       service.aborts += 1;
@@ -112,6 +117,15 @@ test("steer and clear-queue reach the service", async () => {
   assert.equal(cleared.status, 200);
   assert.deepEqual(await cleared.json(), { ok: true, cleared: { steering: ["a"], followUp: [] } });
   assert.equal(service.clears, 1);
+  await server.stop();
+});
+
+test("new-session reaches the service", async () => {
+  const { server, service, url } = await makeServer();
+  const response = await fetch(`${url}/api/new-session`, { method: "POST" });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true, cancelled: false });
+  assert.equal(service.news, 1);
   await server.stop();
 });
 

@@ -192,6 +192,15 @@ export function createHttpServer({
         return sendJson(res, 500, { error: err.message });
       }
     }
+    if (pathname === "/api/new-session") {
+      if (req.method !== "POST") return methodNotAllowed(res, "POST");
+      try {
+        const result = await service.newSession();
+        return sendJson(res, 200, { ok: true, cancelled: !!result.cancelled });
+      } catch (err) {
+        return sendJson(res, 500, { error: err.message });
+      }
+    }
     if (pathname === "/api/abort") {
       if (req.method !== "POST") return methodNotAllowed(res, "POST");
       try {

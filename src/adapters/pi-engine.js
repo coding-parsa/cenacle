@@ -471,6 +471,16 @@ export class PiEngine {
     };
   }
 
+  async newSession() {
+    const data = await this.request("new_session", {}, 120_000);
+    const cancelled = !!(data && data.cancelled);
+    if (!cancelled) {
+      this.isStreaming = false;
+      this.applyState(await this.request("get_state"));
+    }
+    return { cancelled };
+  }
+
   abort() {
     return this.request("abort", {}, 120_000);
   }

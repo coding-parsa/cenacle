@@ -61,6 +61,7 @@ stop(): Promise<void>
 | POST | `/api/prompt` | `{message}` | `{ok:true,disposition}` |
 | POST | `/api/steer` | `{message}` | `{ok:true,disposition}` |
 | POST | `/api/clear-queue` | – | `{ok:true,cleared:{steering,followUp}}` |
+| POST | `/api/new-session` | – | `{ok:true,cancelled}` |
 | POST | `/api/abort` | – | `{ok:true}` |
 | GET | `/api/options` | – | `{models, levels, selection}` |
 | POST | `/api/model` | `{provider, modelId}` | `{ok:true, selection}` |
