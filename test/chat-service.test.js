@@ -284,11 +284,22 @@ test("a successful turn clears the retry budget", async () => {
   engine.emit({ type: "notice", level: "error", text: "boom" });
   await service.retryPromise;
   engine.emit({ type: "text_end", index: 0, text: "done" });
+  engine.emit({ type: "settled", aborted: false });
   engine.emit({ type: "user_message", text: "do the thing" });
   engine.emit({ type: "notice", level: "error", text: "boom again" });
   await service.retryPromise;
   const prompts = engine.calls.filter((c) => c[0] === "prompt").length;
   assert.equal(prompts, 3);
+});
+
+test("narration text_end does not disarm the retry for a later provider error", async () => {
+  const { engine, service } = make();
+  await service.prompt("do the thing");
+  engine.emit({ type: "text_end", index: 0, text: "checking..." });
+  engine.emit({ type: "notice", level: "error", text: "400 invalid request" });
+  await service.retryPromise;
+  const prompts = engine.calls.filter((c) => c[0] === "prompt").length;
+  assert.equal(prompts, 2);
 });
 
 test("an engine crash notice does not trigger a prompt retry", async () => {

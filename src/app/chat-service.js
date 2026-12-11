@@ -39,6 +39,7 @@ export class ChatService {
     this.retryCount = 0;
     this.retrying = false;
     this.retryPromise = Promise.resolve();
+    this.errorSinceUser = false;
     this.off = engine.onEvent((event) => this.receive(event));
   }
 
@@ -56,10 +57,16 @@ export class ChatService {
         this.retryCount = 0;
       }
     }
-    if (event.type === "text_end") {
+    if (event.type === "notice" && event.level === "error") {
+      this.errorSinceUser = true;
+    }
+    if (event.type === "settled" && !this.errorSinceUser) {
+      // A clean settle retires the prompt; narration text_end must not,
+      // or a provider error later in the same turn finds nothing to retry.
       this.lastUserText = null;
       this.retryCount = 0;
     }
+    if (event.type === "settled") this.errorSinceUser = false;
     this.session.apply(event);
     if ((event.type === "queue_update" || event.type === "user_message") && this.onQueueChange) {
       try {

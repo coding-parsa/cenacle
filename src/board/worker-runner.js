@@ -129,6 +129,9 @@ export class WorkerRunner {
         ...findings.map((f) => `- [${f.key}] ${f.detail || ""}`),
       );
     }
+    lines.push(
+      "Terminology: in this harness a 'bot' is a folder-bound director session created by the main director (bot_add/bot_send) — never a Telegram/Slack/Discord chat bot unless the task explicitly says so.",
+    );
     if (card.deliverable === "report") {
       lines.push("Your deliverable is the report text itself — no commits needed. Keep it complete rather than long: finish every sentence and table row you start, and stop with a closing summary line.");
     }
