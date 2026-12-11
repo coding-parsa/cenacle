@@ -23,6 +23,12 @@ export function statsView(stats, thresholdTokens) {
   };
 }
 
+export function fmtElapsed(ms) {
+  const total = Math.max(0, Math.floor((ms || 0) / 1000));
+  if (total < 60) return `${total}s`;
+  return `${Math.floor(total / 60)}m${String(total % 60).padStart(2, "0")}s`;
+}
+
 export function statusView(status) {
   const label = status === "working" ? "working…" : status;
   return { id: status, label, tone: status };
@@ -37,7 +43,7 @@ export function toolSummary(name, args = {}) {
   return json === "{}" ? "" : json.slice(0, 120);
 }
 
-export function blockView(block) {
+export function blockView(block, now = Date.now()) {
   if (block.kind === "text") return { kind: "text", text: block.text, done: !!block.done };
   if (block.kind === "steer") return { kind: "steer", text: block.text };
   if (block.kind === "thinking") {
@@ -45,8 +51,13 @@ export function blockView(block) {
   }
   if (block.kind === "tool") {
     const ms = block.durationMs == null ? "" : ` · ${block.durationMs}ms`;
+    const elapsed = block.startedAt ? ` ${fmtElapsed(now - block.startedAt)}` : "";
     const statusLabel =
-      block.status === "running" ? "running…" : block.status === "error" ? `failed${ms}` : `ok${ms}`;
+      block.status === "running"
+        ? `running…${elapsed}`
+        : block.status === "error"
+          ? `failed${ms}`
+          : `ok${ms}`;
     return {
       kind: "tool",
       name: block.name,
@@ -61,11 +72,11 @@ export function blockView(block) {
   return { kind: "unknown" };
 }
 
-export function messageView(message) {
+export function messageView(message, now = Date.now()) {
   return {
     id: message.id,
     role: message.role,
-    blocks: (message.blocks || []).map(blockView),
+    blocks: (message.blocks || []).map((block) => blockView(block, now)),
   };
 }
 
@@ -121,11 +132,11 @@ export function thinkingOptions(levels = [], selection = null) {
   return (levels || []).map((level) => ({ value: level, label: level, selected: level === current }));
 }
 
-export function viewModel(snapshot) {
+export function viewModel(snapshot, now = Date.now()) {
   const queue = snapshot.queue || {};
   return {
     status: statusView(snapshot.status || "idle"),
-    messages: (snapshot.messages || []).map(messageView),
+    messages: (snapshot.messages || []).map((message) => messageView(message, now)),
     queued: (queue.steering || []).length + (queue.followUp || []).length,
     stats: statsView(snapshot.stats || null, snapshot.compactionThresholdTokens ?? null),
   };

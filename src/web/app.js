@@ -55,6 +55,7 @@ function paintBlock(block) {
 }
 
 function paint(view) {
+  const prevTop = log.scrollTop;
   const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
   statusEl.textContent = view.status.label + (view.queued ? ` · ${view.queued} queued` : "");
   statsEl.textContent = view.stats.label;
@@ -74,6 +75,7 @@ function paint(view) {
     log.append(row);
   }
   if (pinned || nearBottom) log.scrollTop = log.scrollHeight;
+  else log.scrollTop = prevTop;
 }
 
 log.addEventListener("scroll", () => {
@@ -87,7 +89,17 @@ source.addEventListener("open", () => {
 source.addEventListener("error", () => {
   conn.dataset.on = "0";
 });
-const onState = (event) => paint(viewModel(JSON.parse(event.data)));
+let lastSnapshot = null;
+const onState = (event) => {
+  lastSnapshot = JSON.parse(event.data);
+  paint(viewModel(lastSnapshot));
+};
+
+// Live elapsed timers: repaint once a second while work is running so a
+// stuck tool shows its age instead of looking frozen.
+setInterval(() => {
+  if (lastSnapshot && lastSnapshot.status === "working") paint(viewModel(lastSnapshot));
+}, 1000);
 source.addEventListener("snapshot", onState);
 source.addEventListener("state", onState);
 

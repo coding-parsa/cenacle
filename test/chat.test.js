@@ -57,6 +57,7 @@ test("a tool call moves running -> ok with output and duration", () => {
   assert.equal(tool.status, "ok");
   assert.equal(tool.output, "file.txt");
   assert.equal(tool.durationMs, 12);
+  assert.equal(tool.startedAt, 1000);
 });
 
 test("a failed tool is marked error", () => {

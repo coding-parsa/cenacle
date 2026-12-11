@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { blockView, comboView, filterModels, fmtTokens, messageView, modelChoices, moveIndex, statsView, statusView, thinkingOptions, toolSummary, viewModel } from "../src/web/render.js";
+import { blockView, comboView, filterModels, fmtElapsed, fmtTokens, messageView, modelChoices, moveIndex, statsView, statusView, thinkingOptions, toolSummary, viewModel } from "../src/web/render.js";
 
 test("fmtTokens compacts big counts", () => {
   assert.equal(fmtTokens(950), "950");
@@ -31,9 +31,21 @@ test("tool summary prefers the real command, then a path, then json", () => {
   assert.equal(toolSummary("weird", {}), "");
 });
 
+test("fmtElapsed formats seconds and minutes", () => {
+  assert.equal(fmtElapsed(0), "0s");
+  assert.equal(fmtElapsed(9500), "9s");
+  assert.equal(fmtElapsed(65000), "1m05s");
+  assert.equal(fmtElapsed(-5), "0s");
+});
+
 test("a running tool says running, a finished one carries its duration", () => {
-  const running = blockView({ kind: "tool", name: "bash", args: {}, status: "running", output: "" });
+  const running = blockView({ kind: "tool", name: "bash", args: {}, status: "running", output: "" }, 1000);
   assert.equal(running.statusLabel, "running…");
+  const ticking = blockView(
+    { kind: "tool", name: "bash", args: {}, status: "running", output: "", startedAt: 1000 },
+    13000,
+  );
+  assert.equal(ticking.statusLabel, "running… 12s");
   assert.equal(running.open, false);
   const ok = blockView({ kind: "tool", name: "bash", args: {}, status: "ok", durationMs: 12, output: "x" });
   assert.equal(ok.statusLabel, "ok · 12ms");

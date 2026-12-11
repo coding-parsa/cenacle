@@ -134,6 +134,7 @@ export class ChatSession {
           args: event.args ?? {},
           output: "",
           status: "running",
+          startedAt: this.now(),
           isError: false,
           durationMs: null,
           done: false,
