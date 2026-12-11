@@ -233,6 +233,28 @@ export function createHttpServer({
         return sendJson(res, 400, { error: err.message });
       }
     }
+    if (pathname === "/api/sessions") {
+      if (req.method !== "GET") return methodNotAllowed(res, "GET");
+      return sendJson(res, 200, { sessions: service.listSessions() });
+    }
+    if (pathname === "/api/sessions/switch") {
+      if (req.method !== "POST") return methodNotAllowed(res, "POST");
+      let body;
+      try {
+        body = await readJson(req, bodyLimit);
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.message });
+      }
+      if (!body.file || typeof body.file !== "string") {
+        return sendJson(res, 400, { error: "file is required" });
+      }
+      try {
+        const result = await service.switchSession(body.file);
+        return sendJson(res, 200, { ok: true, cancelled: !!result.cancelled });
+      } catch (err) {
+        return sendJson(res, 400, { error: err.message });
+      }
+    }
     if (pathname === "/api/board") {
       if (req.method !== "GET") return methodNotAllowed(res, "GET");
       if (!board) return sendJson(res, 404, { error: "board unavailable" });

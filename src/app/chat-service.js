@@ -251,6 +251,24 @@ export class ChatService {
     });
   }
 
+  listSessions() {
+    return this.engine.listSessions ? this.engine.listSessions() : [];
+  }
+
+  /** Switch to another stored session; pi may cancel (extension veto). */
+  async switchSession(file) {
+    const result = await this.engine.switchSession(file);
+    if (result && result.cancelled) return { cancelled: true };
+    this.pendingSteers = [];
+    this.receive({ type: "session_reset" });
+    try {
+      for (const event of await this.engine.history()) this.receive(event);
+    } catch {
+      // a switched session with unreadable history still starts clean
+    }
+    return { cancelled: false };
+  }
+
   /** Start a fresh pi session. The old transcript stays on disk in pi's session file. */
   async newSession() {
     const result = await this.engine.newSession();

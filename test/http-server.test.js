@@ -49,6 +49,13 @@ function fakeService() {
       service.news += 1;
       return { cancelled: false };
     },
+    listSessions() {
+      return [{ file: "/tmp/s/a.jsonl", id: "a", name: "Alpha", messages: 2, mtime: 1 }];
+    },
+    async switchSession(file) {
+      service.switchedTo = file;
+      return { cancelled: false };
+    },
     async abort() {
       service.aborts += 1;
     },
@@ -323,6 +330,28 @@ test("new-session clears the board unless a card is running", async () => {
   assert.equal(blocked.status, 409);
   assert.equal(news, 1); // not called again
   assert.equal(resets, 1);
+  await server.stop();
+});
+
+test("sessions list and switch round-trip, bad switch is 400", async () => {
+  const { server, service, url } = await makeServer();
+  const list = await fetch(`${url}/api/sessions`);
+  assert.equal(list.status, 200);
+  assert.equal((await list.json()).sessions[0].name, "Alpha");
+  const switched = await fetch(`${url}/api/sessions/switch`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ file: "/tmp/s/a.jsonl" }),
+  });
+  assert.equal(switched.status, 200);
+  assert.equal(service.switchedTo, "/tmp/s/a.jsonl");
+  const bad = await fetch(`${url}/api/sessions/switch`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  assert.equal(bad.status, 400);
+  await bad.text();
   await server.stop();
 });
 

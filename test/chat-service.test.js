@@ -59,6 +59,13 @@ function fakeEngine() {
       calls.push(["newSession"]);
       return { cancelled: false };
     },
+    async switchSession(file) {
+      calls.push(["switchSession", file]);
+      return { cancelled: false };
+    },
+    listSessions() {
+      return [{ file: "/tmp/s.jsonl", id: "s1", name: "Alpha", messages: 3 }];
+    },
     async steer(text) {
       calls.push(["steer", text]);
       this.emit({ type: "user_message", text });
@@ -317,6 +324,17 @@ test("abort during the retry delay cancels the retry", async () => {
   await service.retryPromise;
   const prompts = engine.calls.filter((c) => c[0] === "prompt").length;
   assert.equal(prompts, 1);
+});
+
+test("switchSession resets the transcript and replays the target history", async () => {
+  const { engine, service } = make();
+  service.receive({ type: "user_message", text: "old session" });
+  engine.history = async () => [{ type: "user_message", text: "from alpha session" }];
+  const result = await service.switchSession("/tmp/sessions/alpha.jsonl");
+  assert.deepEqual(result, { cancelled: false });
+  const texts = service.snapshot().messages.flatMap((m) => m.blocks.map((b) => b.text));
+  assert.deepEqual(texts, ["from alpha session"]);
+  assert.deepEqual(service.listSessions(), [{ file: "/tmp/s.jsonl", id: "s1", name: "Alpha", messages: 3 }]);
 });
 
 test("abort is forwarded to the engine", async () => {

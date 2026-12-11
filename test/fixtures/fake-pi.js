@@ -133,6 +133,15 @@ function handle(cmd) {
     respond(cmd, { messages: freshSession ? [] : historyMessages() });
     return;
   }
+  if (cmd.type === "switch_session") {
+    if (process.env.FAKE_SWITCH_CANCELLED === "1") {
+      respond(cmd, { cancelled: true });
+      return;
+    }
+    freshSession = true;
+    respond(cmd, { cancelled: false });
+    return;
+  }
   if (cmd.type === "new_session") {
     if (process.env.FAKE_NEW_CANCELLED === "1") {
       respond(cmd, { cancelled: true });

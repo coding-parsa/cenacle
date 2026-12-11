@@ -1,6 +1,72 @@
 // Pure view models: snapshot in, plain objects out. app.js turns them into DOM
 // nodes with textContent, so nothing here can inject markup.
 
+export function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function inlineMd(escaped) {
+  return escaped
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>")
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+}
+
+function mdBlock(text) {
+  const lines = text.split("\n");
+  const out = [];
+  let paragraph = [];
+  let list = null;
+  const flushParagraph = () => {
+    if (paragraph.length) out.push(`<p>${inlineMd(escapeHtml(paragraph.join("\n"))).replaceAll("\n", "<br>")}</p>`);
+    paragraph = [];
+  };
+  const flushList = () => {
+    if (list) out.push(`<ul>${list.join("")}</ul>`);
+    list = null;
+  };
+  for (const line of lines) {
+    const heading = line.match(/^(#{1,4})\s+(.*)$/);
+    const item = line.match(/^\s*[-*]\s+(.*)$/);
+    if (heading) {
+      flushParagraph();
+      flushList();
+      out.push(`<h${heading[1].length}>${inlineMd(escapeHtml(heading[2]))}</h${heading[1].length}>`);
+    } else if (item) {
+      flushParagraph();
+      (list ??= []).push(`<li>${inlineMd(escapeHtml(item[1]))}</li>`);
+    } else if (!line.trim()) {
+      flushParagraph();
+      flushList();
+    } else {
+      flushList();
+      paragraph.push(line);
+    }
+  }
+  flushParagraph();
+  flushList();
+  return out.join("\n");
+}
+
+/** Markdown to sanitized HTML: escape first, then transform our own tokens only. */
+export function mdHtml(text) {
+  const segments = String(text ?? "").split(/```[a-zA-Z0-9_-]*\n?/);
+  return segments
+    .map((segment, index) =>
+      index % 2 === 1
+        ? `<pre><code>${escapeHtml(segment.replace(/\n$/, ""))}</code></pre>`
+        : mdBlock(segment),
+    )
+    .filter(Boolean)
+    .join("\n");
+}
+
 export function fmtTokens(n) {
   if (n == null || !Number.isFinite(n)) return "—";
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
@@ -43,8 +109,12 @@ export function toolSummary(name, args = {}) {
   return json === "{}" ? "" : json.slice(0, 120);
 }
 
-export function blockView(block, now = Date.now()) {
-  if (block.kind === "text") return { kind: "text", text: block.text, done: !!block.done };
+export function blockView(block, now = Date.now(), role = null) {
+  if (block.kind === "text") {
+    const view = { kind: "text", text: block.text, done: !!block.done };
+    if (role === "assistant") view.html = mdHtml(block.text);
+    return view;
+  }
   if (block.kind === "steer") return { kind: "steer", text: block.text };
   if (block.kind === "thinking") {
     return { kind: "thinking", text: block.text, label: block.done ? "thinking" : "thinking…" };
@@ -76,7 +146,7 @@ export function messageView(message, now = Date.now()) {
   return {
     id: message.id,
     role: message.role,
-    blocks: (message.blocks || []).map((block) => blockView(block, now)),
+    blocks: (message.blocks || []).map((block) => blockView(block, now, message.role)),
   };
 }
 

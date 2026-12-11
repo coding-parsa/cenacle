@@ -20,6 +20,8 @@
  * @property {(text: string) => Promise<PromptResult>} prompt
  * @property {(text: string) => Promise<PromptResult>} steer
  * @property {() => Promise<{steering: string[], followUp: string[]}>} clearQueue
+ * @property {() => Array<object>} listSessions
+ * @property {(file: string) => Promise<{cancelled: boolean}>} switchSession
  * @property {() => Promise<object>} sessionStats
  * @property {(customInstructions?: string) => Promise<object>} compact
  * @property {() => Promise<{cancelled: boolean}>} newSession

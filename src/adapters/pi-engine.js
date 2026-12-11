@@ -286,6 +286,61 @@ export class PiEngine {
     if (!state || typeof state !== "object") return;
     if ("model" in state) this.selection.model = state.model || null;
     if ("thinkingLevel" in state) this.selection.thinkingLevel = state.thinkingLevel || null;
+    if ("sessionFile" in state) this.selection.sessionFile = state.sessionFile || null;
+    if ("sessionId" in state) this.selection.sessionId = state.sessionId || null;
+  }
+
+  /** Sessions on disk in the session dir, newest first, with display names. */
+  listSessions() {
+    const dir = this.opts.sessionDir;
+    if (!dir) return [];
+    let names = [];
+    try {
+      names = fs.readdirSync(dir).filter((n) => n.endsWith(".jsonl"));
+    } catch {
+      return [];
+    }
+    const sessions = [];
+    for (const name of names) {
+      const file = path.join(dir, name);
+      try {
+        const stat = fs.statSync(file);
+        const lines = fs.readFileSync(file, "utf8").split("\n").filter(Boolean);
+        let id = null;
+        let displayName = null;
+        let messages = 0;
+        for (const line of lines) {
+          let entry;
+          try {
+            entry = JSON.parse(line);
+          } catch {
+            continue;
+          }
+          if (entry.type === "session") id = entry.id || id;
+          else if (entry.type === "session_info") displayName = entry.name || displayName;
+          else if (entry.type === "message") messages += 1;
+        }
+        sessions.push({ file, id, name: displayName, messages, mtime: stat.mtimeMs });
+      } catch {
+        // an unreadable session file is skipped, never fatal to the list
+      }
+    }
+    return sessions.sort((a, b) => b.mtime - a.mtime);
+  }
+
+  async switchSession(file) {
+    const dir = this.opts.sessionDir ? path.resolve(this.opts.sessionDir) : null;
+    const resolved = path.resolve(String(file || ""));
+    if (!dir || (resolved !== dir && !resolved.startsWith(`${dir}/`))) {
+      throw new Error(`session file is outside the session dir: ${file}`);
+    }
+    const data = await this.request("switch_session", { sessionPath: resolved }, 120_000);
+    const cancelled = !!(data && data.cancelled);
+    if (!cancelled) {
+      this.isStreaming = false;
+      this.applyState(await this.request("get_state"));
+    }
+    return { cancelled };
   }
 
   selectionSnapshot() {

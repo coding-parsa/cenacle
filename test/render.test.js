@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { blockView, boardView, comboView, filterModels, fmtElapsed, fmtTokens, messageView, modelChoices, moveIndex, queueView, statsView, statusView, thinkingOptions, toolSummary, viewModel } from "../src/web/render.js";
+import { blockView, boardView, comboView, escapeHtml, filterModels, fmtElapsed, fmtTokens, mdHtml, messageView, modelChoices, moveIndex, queueView, statsView, statusView, thinkingOptions, toolSummary, viewModel } from "../src/web/render.js";
 
 test("fmtTokens compacts big counts", () => {
   assert.equal(fmtTokens(950), "950");
@@ -31,6 +31,32 @@ test("boardView projects cards with runnability and failure text", () => {
   assert.equal(view[0].requeueable, false);
   assert.equal(view[1].failReason, "no commits");
   assert.deepEqual(boardView(undefined), []);
+});
+
+test("mdHtml renders headings, emphasis, code, lists and safe links", () => {
+  const html = mdHtml("# Title\n\nSome **bold** and `code` and [docs](https://example.com/x)\n\n- one\n- two\n\n```js\nconst x = 1 < 2;\n```");
+  assert.match(html, /<h1>Title<\/h1>/);
+  assert.match(html, /<strong>bold<\/strong>/);
+  assert.match(html, /<code>code<\/code>/);
+  assert.match(html, /<a href="https:\/\/example\.com\/x"[^>]*>docs<\/a>/);
+  assert.match(html, /<ul><li>one<\/li><li>two<\/li><\/ul>/);
+  assert.match(html, /<pre><code>const x = 1 &lt; 2;/);
+});
+
+test("mdHtml never emits raw html or unsafe links", () => {
+  const html = mdHtml('<script>alert(1)</script> [x](javascript:alert(1)) <img src=x onerror=alert(2)>');
+  assert.ok(!html.includes("<script>"));
+  assert.ok(!html.includes("<img"));
+  assert.ok(!html.includes('href="javascript')); // stays inert literal text
+  assert.match(html, /&lt;script&gt;/);
+  assert.equal(escapeHtml('<a href="x">&'), "&lt;a href=&quot;x&quot;&gt;&amp;");
+});
+
+test("only assistant text blocks carry rendered html", () => {
+  const assistant = messageView({ id: "m", role: "assistant", blocks: [{ kind: "text", text: "**b**", done: true }] });
+  assert.match(assistant.blocks[0].html, /<strong>b<\/strong>/);
+  const user = messageView({ id: "m", role: "user", blocks: [{ kind: "text", text: "**b**", done: true }] });
+  assert.equal(user.blocks[0].html, undefined);
 });
 
 test("status view names the three states", () => {

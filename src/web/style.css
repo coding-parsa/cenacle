@@ -160,6 +160,21 @@ button:hover { border-color: var(--accent); }
   unicode-bidi: plaintext;
 }
 
+.markdown h1, .markdown h2, .markdown h3, .markdown h4 { margin: 10px 0 6px; font-size: 1em; }
+.markdown p { margin: 6px 0; }
+.markdown ul { margin: 6px 0; padding-left: 20px; }
+.markdown pre {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px;
+  overflow-x: auto;
+  margin: 8px 0;
+}
+.markdown code { background: var(--panel); border-radius: 4px; padding: 0 4px; }
+.markdown pre code { background: none; padding: 0; }
+.markdown a { color: var(--accent); }
+
 .thinking {
   color: var(--dim);
   border-left: 2px solid var(--line);
@@ -222,6 +237,11 @@ button:hover { border-color: var(--accent); }
 .card-scope, .card-branch { color: var(--dim); margin-top: 2px; }
 .card-fail { color: var(--err); margin-top: 2px; }
 .card-empty { color: var(--dim); }
+.sessions-heading { margin-top: 16px; }
+#session-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.session-row { padding: 4px 8px; border-radius: 6px; cursor: pointer; color: var(--dim); }
+.session-row:hover { background: var(--panel); color: var(--text); }
+.session-row.active { color: var(--accent); background: var(--panel); }
 
 .queue {
   border-top: 1px solid var(--line);

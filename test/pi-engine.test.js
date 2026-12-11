@@ -165,6 +165,31 @@ test("new_session resets history and can be cancelled by pi", async () => {
   assert.ok((await cancelled.engine.history()).length > 0);
 });
 
+test("listSessions reads headers/names/counts and switch_session resets history", async () => {
+  const { engine, dir } = makeEngine();
+  const sessionsDir = path.join(dir, "sessions");
+  const write = (name, name2, messages) => {
+    const lines = [
+      JSON.stringify({ type: "session", version: 3, id: name, timestamp: "2026-01-01T00:00:00Z", cwd: dir }),
+      ...(name2 ? [JSON.stringify({ type: "session_info", id: "i1", parentId: null, timestamp: "2026-01-01T00:00:00Z", name: name2 })] : []),
+      ...Array.from({ length: messages }, () => JSON.stringify({ type: "message", id: "m", parentId: null, timestamp: "2026-01-01T00:00:00Z", message: { role: "user", content: "hi" } })),
+    ];
+    fs.writeFileSync(path.join(sessionsDir, `${name}.jsonl`), lines.join("\n") + "\n");
+  };
+  write("aaa", "Alpha work", 3);
+  write("bbb", null, 1);
+  const list = engine.listSessions();
+  assert.equal(list.length, 2);
+  assert.equal(list.find((s) => s.id === "aaa").name, "Alpha work");
+  assert.equal(list.find((s) => s.id === "aaa").messages, 3);
+  assert.equal(list.find((s) => s.id === "bbb").name, null);
+
+  await engine.start();
+  assert.deepEqual(await engine.switchSession(path.join(sessionsDir, "aaa.jsonl")), { cancelled: false });
+  assert.deepEqual(await engine.history(), []);
+  await assert.rejects(() => engine.switchSession("/etc/passwd"), /session/);
+});
+
 test("an extension path is passed to pi at spawn", async () => {
   const { engine, log } = makeEngine({ args: ["--extension", "/tmp/ext.js"] });
   engine.opts.args = ["--extension", "/tmp/ext.js"];

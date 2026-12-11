@@ -24,6 +24,8 @@ const thinkingSelect = document.getElementById("thinking-select");
 const compactInput = document.getElementById("compact-threshold");
 const settingsPanel = document.getElementById("settings");
 const boardList = document.getElementById("board-list");
+const sessionList = document.getElementById("session-list");
+let currentSessionFile = null;
 const settingsToggle = document.getElementById("settings-toggle");
 
 let pinned = true;
@@ -36,7 +38,14 @@ function el(tag, className, text) {
 }
 
 function paintBlock(block) {
-  if (block.kind === "text") return el("div", "text", block.text);
+  if (block.kind === "text") {
+    if (block.html) {
+      const node = el("div", "text markdown");
+      node.innerHTML = block.html; // mdHtml output only: escaped first, our tags after
+      return node;
+    }
+    return el("div", "text", block.text);
+  }
   if (block.kind === "steer") return el("div", "text steer", `↪ ${block.text}`);
   if (block.kind === "thinking") {
     const details = el("details", "thinking");
@@ -104,6 +113,7 @@ source.addEventListener("error", () => {
 let lastSnapshot = null;
 const onState = (event) => {
   lastSnapshot = JSON.parse(event.data);
+  currentSessionFile = lastSnapshot.selection?.sessionFile || currentSessionFile;
   paint(viewModel(lastSnapshot));
 };
 
@@ -405,6 +415,32 @@ async function loadBoard() {
     boardList.append(row);
   }
   if (!rows.length) boardList.append(el("li", "card-empty", "no cards yet"));
+  await loadSessions();
+}
+
+async function loadSessions() {
+  const response = await fetch("/api/sessions").catch(() => null);
+  if (!response || !response.ok) return;
+  const data = await response.json().catch(() => null);
+  sessionList.replaceChildren();
+  for (const session of (data && data.sessions) || []) {
+    const item = el(
+      "li",
+      `session-row${session.file === currentSessionFile ? " active" : ""}`,
+      `${session.name || session.id || session.file} · ${session.messages} msgs`,
+    );
+    item.title = session.file;
+    item.addEventListener("click", async () => {
+      await fetch("/api/sessions/switch", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ file: session.file }),
+      }).catch(() => null);
+      await loadBoard();
+    });
+    sessionList.append(item);
+  }
+  if (!sessionList.children.length) sessionList.append(el("li", "card-empty", "no sessions"));
 }
 
 loadBoard();
