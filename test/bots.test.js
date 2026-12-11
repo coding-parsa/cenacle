@@ -176,6 +176,15 @@ test("send to a bot whose folder was deleted fails immediately with a clear erro
   await assert.rejects(() => service.send(bot.id, "hi"), /folder|path|missing|exist/i);
 });
 
+test("adding a bot at a path that is a file fails clearly and registers nothing", async () => {
+  const root = tempRoot();
+  const { service, store } = makeService(root);
+  const filePath = path.join(root, "afile");
+  fs.writeFileSync(filePath, "not a dir\n");
+  await assert.rejects(() => service.addBot({ name: "f", path: filePath }), /not a directory/i);
+  assert.equal(store.listBots().length, 0);
+});
+
 test("prepareRepo on an existing repo is a no-op", async () => {
   const root = tempRoot();
   const dir = path.join(root, "repo");

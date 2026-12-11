@@ -33,6 +33,14 @@ export async function publishCard({
   body = "",
   isGhAvailable = ghAvailable,
 } = {}) {
+  // git arguments from config/cards are validated before git sees them:
+  // a leading dash would turn a value into an option (e.g. --upload-pack).
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(remote)) {
+    return { ok: false, error: `invalid remote name: ${remote}` };
+  }
+  if (branch != null && !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(branch)) {
+    return { ok: false, error: `invalid branch name: ${branch}` };
+  }
   try {
     const remotes = (await git(repoDir, ["remote"])).split("\n").filter(Boolean);
     if (!remotes.includes(remote)) {

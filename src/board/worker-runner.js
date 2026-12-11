@@ -64,8 +64,10 @@ export function readContextFiles(repoDir, scope = [], capChars = 12_000) {
     }
     const content = fs.readFileSync(file, "utf8");
     const rel = path.relative(repoDir, file);
-    const block = `Folder knowledge (${rel}):\n${content}`;
-    if (total + block.length > capChars) break;
+    const head = `Folder knowledge (${rel}):\n`;
+    const room = capChars - total - head.length;
+    if (room <= 0) break;
+    const block = head + (content.length > room ? `${content.slice(0, room)}…[truncated]` : content);
     total += block.length;
     parts.push(block);
   }

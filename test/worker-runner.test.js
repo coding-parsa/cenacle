@@ -556,6 +556,29 @@ test("a CONTEXT.md symlinked outside the repo is not injected into the prompt", 
   assert.ok(!seenPrompt.includes("TOP SECRET OUTSIDE"));
 });
 
+test("an oversized CONTEXT.md is truncated into the prompt, not dropped entirely", async () => {
+  const ctx = fixture();
+  fs.mkdirSync(path.join(ctx.repo, "src"), { recursive: true });
+  fs.writeFileSync(path.join(ctx.repo, "src", "CONTEXT.md"), `# src\n\n${"rule ".repeat(4000)}\n`);
+  fs.writeFileSync(path.join(ctx.repo, "src", "x.js"), "x\n");
+  git(ctx.repo, ["add", "."]);
+  git(ctx.repo, ["commit", "-qm", "big context"]);
+  const card = await ctx.board.createCard({ title: "BigCtx", goal: "g", scope: ["src/x.js"] });
+  let seenPrompt = "";
+  const runner = runnerFor(ctx, {
+    worker: {
+      onPrompt: (cwd, prompt) => {
+        seenPrompt = prompt;
+        fs.writeFileSync(path.join(cwd, "src/x.js"), "y\n");
+      },
+    },
+  });
+  const result = await runner.runCard(card.id);
+  assert.equal(result.status, "merged");
+  assert.match(seenPrompt, /rule rule rule/);
+  assert.ok(seenPrompt.length < 20_000, `prompt ballooned to ${seenPrompt.length}`);
+});
+
 test("running a non-queued card throws instead of double-running", async () => {
   const ctx = fixture();
   const card = await ctx.board.createCard({ title: "Once", goal: "g", scope: ["b.txt"] });

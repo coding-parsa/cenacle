@@ -124,6 +124,9 @@ export class BotService {
 
   async addBot({ name, path: botPath, identity = "" }) {
     const resolved = this.assertAllowed(botPath);
+    if (fs.existsSync(resolved) && !fs.statSync(resolved).isDirectory()) {
+      throw new BotError(`bot path is not a directory: ${resolved}`);
+    }
     const effectiveIdentity =
       identity && String(identity).trim()
         ? String(identity)

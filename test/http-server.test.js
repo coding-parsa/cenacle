@@ -413,6 +413,32 @@ test("switching sessions also resets the board, and refuses while a card runs", 
   await server.stop();
 });
 
+test("a bot-bound card whose bot repo has no HEAD gets no baseSha fallback", async () => {
+  const fakeBots = {
+    listBots: () => [{ id: "b9", name: "beta", path: "/tmp/beta" }],
+    headSha: async () => null,
+  };
+  const fakeBoard = {
+    listCards: () => [],
+    async createCard(input) {
+      return { id: "t1", ...input };
+    },
+  };
+  const { server, url } = await makeServer(fakeService(), {
+    board: fakeBoard,
+    bots: fakeBots,
+    getBaseSha: async () => "mainhead999",
+  });
+  const res = await fetch(`${url}/api/board/cards`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ title: "T", goal: "G", scope: ["a.txt"], botId: "b9" }),
+  });
+  assert.equal(res.status, 201);
+  assert.equal((await res.json()).card.baseSha, null);
+  await server.stop();
+});
+
 test("a bad body is 400 and an empty message is 400", async () => {
   const { server, url } = await makeServer();
   const bad = await fetch(`${url}/api/prompt`, { method: "POST", body: "{" });

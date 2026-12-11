@@ -84,6 +84,20 @@ test("a symlinked folder escaping the cwd is refused", async () => {
   }
 });
 
+test("oversized CONTEXT content is refused instead of filling the disk", async () => {
+  const { dir, tools, restore } = setup();
+  try {
+    const result = await tools.get("docs_write").execute("c1", {
+      path: "src/big",
+      content: "x".repeat(300_000),
+    });
+    assert.match(textOf(result), /too large/i);
+    assert.equal(fs.existsSync(path.join(dir, "src/big/CONTEXT.md")), false);
+  } finally {
+    restore();
+  }
+});
+
 test("reading a folder without CONTEXT.md says so clearly", async () => {
   const { tools, restore } = setup();
   try {

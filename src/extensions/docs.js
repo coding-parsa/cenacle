@@ -6,6 +6,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
+const MAX_CONTENT_CHARS = 256_000;
+
 const result = (text) => ({ content: [{ type: "text", text }], details: {} });
 
 function resolveInside(rawPath) {
@@ -72,8 +74,12 @@ export default function docsTools(pi) {
     async execute(_toolCallId, params) {
       const dir = resolveInside(params.path);
       if (!dir) return result(`refused: path is outside the working directory: ${params.path}`);
+      const content = String(params.content ?? "");
+      if (content.length > MAX_CONTENT_CHARS) {
+        return result(`refused: content too large (${content.length} chars, max ${MAX_CONTENT_CHARS})`);
+      }
       fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(path.join(dir, "CONTEXT.md"), String(params.content ?? ""));
+      fs.writeFileSync(path.join(dir, "CONTEXT.md"), content);
       return result(`wrote ${path.join(params.path, "CONTEXT.md")}`);
     },
   });
@@ -103,6 +109,9 @@ export default function docsTools(pi) {
       const next = existing.includes("## Decisions")
         ? `${existing.trimEnd()}\n${entry}\n`
         : `${existing.trimEnd()}\n\n## Decisions\n${entry}\n`;
+      if (next.length > MAX_CONTENT_CHARS) {
+        return result(`refused: CONTEXT.md would exceed ${MAX_CONTENT_CHARS} chars`);
+      }
       fs.writeFileSync(file, next);
       return result(`recorded decision in ${path.join(params.path, "CONTEXT.md")}`);
     },

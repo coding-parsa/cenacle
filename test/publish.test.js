@@ -59,6 +59,16 @@ test("pr mode pushes the branch and falls back gracefully without gh", async () 
   assert.equal(git(bare, ["rev-parse", "task/t2"]), git(repo, ["rev-parse", "task/t2"]));
 });
 
+test("a dash-prefixed remote or branch is refused before git sees it", async () => {
+  const { repo } = setup();
+  const byRemote = await publishCard({ repoDir: repo, mode: "push-main", remote: "--upload-pack=touch /tmp/pwned" });
+  assert.equal(byRemote.ok, false);
+  assert.match(byRemote.error, /remote/);
+  const byBranch = await publishCard({ repoDir: repo, mode: "pr", branch: "--upload-pack=x", isGhAvailable: async () => false });
+  assert.equal(byBranch.ok, false);
+  assert.match(byBranch.error, /branch/);
+});
+
 test("publish without a remote configured fails clearly", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "publish-noremote-"));
   git(dir, ["init", "-q", "-b", "main"]);

@@ -292,7 +292,9 @@ export function createHttpServer({
           return sendJson(res, 400, { error: `unknown bot: ${body.botId}` });
         }
         const botBaseSha = body.botId && bots?.headSha ? await bots.headSha(body.botId) : null;
-        const baseSha = body.baseSha || botBaseSha || (await getBaseSha());
+        // A bot-bound card must never inherit the main repo's HEAD as its
+        // base: that commit does not exist in the bot's repo.
+        const baseSha = body.baseSha || (body.botId ? botBaseSha : botBaseSha || (await getBaseSha()));
         const card = await board.createCard({ ...body, baseSha });
         return sendJson(res, 201, { card });
       } catch (err) {
