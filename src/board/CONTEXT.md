@@ -1,0 +1,24 @@
+# board — cards, workers, merger, red team
+
+## Purpose
+The director/worker system: BoardStore (cards on disk), WorkerRunner
+(worktree + branch per card, worker session, commit), the red-team review
+gate, the parallel CardScheduler, and publishing merged work.
+
+## Policies
+- One card = one git worktree + one branch (`task/<id>`), base recorded at
+  card creation. Scope is enforced before merge and again at merge time.
+- No card runs unless its deps are merged; overlapping scopes never run at
+  the same time (scheduler max 3 by default).
+- Red team: mechanical verify first, then a read-only reviewer agent.
+  Only reproduced blocking findings loop; rounds shrink or escalate
+  (src/board/review-loop.js). Acceptance criteria live on the card —
+  verification is against them, for any deliverable type, not only code.
+- Merger is hybrid: mechanical merge first, agent only on conflict, and a
+  `merge-conflict` card back to the director when it cannot resolve.
+- Cards may carry token/cost budgets; an over-budget worker is aborted.
+- New chat archives the board; a running card blocks new-chat/switch.
+
+## Decisions
+- Merger authority stops at mechanical conflicts — semantic ones escalate —
+  because a merger inventing behavior is worse than a blocked card.

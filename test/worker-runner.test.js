@@ -510,6 +510,52 @@ test("a worker exceeding the card token budget is aborted and failed", async () 
   assert.equal(aborted, true);
 });
 
+test("worker prompt carries the scope folder's CONTEXT.md knowledge", async () => {
+  const ctx = fixture();
+  fs.mkdirSync(path.join(ctx.repo, "src"), { recursive: true });
+  fs.writeFileSync(path.join(ctx.repo, "src", "CONTEXT.md"), "# src\n\nAlways run the parser before the renderer.\n");
+  fs.writeFileSync(path.join(ctx.repo, "src", "x.js"), "x\n");
+  git(ctx.repo, ["add", "."]);
+  git(ctx.repo, ["commit", "-qm", "add context"]);
+  const card = await ctx.board.createCard({ title: "Ctx", goal: "g", scope: ["src/x.js"] });
+  let seenPrompt = "";
+  const runner = runnerFor(ctx, {
+    worker: {
+      onPrompt: (cwd, prompt) => {
+        seenPrompt = prompt;
+        fs.writeFileSync(path.join(cwd, "src/x.js"), "y\n");
+      },
+    },
+  });
+  const result = await runner.runCard(card.id);
+  assert.equal(result.status, "merged");
+  assert.match(seenPrompt, /Always run the parser before the renderer/);
+});
+
+test("a CONTEXT.md symlinked outside the repo is not injected into the prompt", async () => {
+  const ctx = fixture();
+  const outside = path.join(ctx.dir, "secret-context.md");
+  fs.writeFileSync(outside, "TOP SECRET OUTSIDE\n");
+  fs.mkdirSync(path.join(ctx.repo, "src"), { recursive: true });
+  fs.symlinkSync(outside, path.join(ctx.repo, "src", "CONTEXT.md"));
+  fs.writeFileSync(path.join(ctx.repo, "src", "x.js"), "x\n");
+  git(ctx.repo, ["add", "."]);
+  git(ctx.repo, ["commit", "-qm", "context"]);
+  const card = await ctx.board.createCard({ title: "CtxLink", goal: "g", scope: ["src/x.js"] });
+  let seenPrompt = "";
+  const runner = runnerFor(ctx, {
+    worker: {
+      onPrompt: (cwd, prompt) => {
+        seenPrompt = prompt;
+        fs.writeFileSync(path.join(cwd, "src/x.js"), "y\n");
+      },
+    },
+  });
+  const result = await runner.runCard(card.id);
+  assert.equal(result.status, "merged");
+  assert.ok(!seenPrompt.includes("TOP SECRET OUTSIDE"));
+});
+
 test("running a non-queued card throws instead of double-running", async () => {
   const ctx = fixture();
   const card = await ctx.board.createCard({ title: "Once", goal: "g", scope: ["b.txt"] });

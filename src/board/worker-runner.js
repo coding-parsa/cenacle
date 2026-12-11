@@ -29,6 +29,49 @@ const sumUsage = (a, b) => {
   };
 };
 
+/**
+ * Folder knowledge for a card: CONTEXT.md from the repo root and every
+ * scope directory (walking up to the root), capped so a verbose folder
+ * cannot blow the worker's prompt budget.
+ */
+export function readContextFiles(repoDir, scope = [], capChars = 12_000) {
+  const dirs = new Set([repoDir]);
+  for (const entry of scope) {
+    let dir = path.resolve(repoDir, entry);
+    if (!entry.endsWith("/")) dir = path.dirname(dir);
+    while (dir.startsWith(repoDir)) {
+      dirs.add(dir);
+      if (dir === repoDir) break;
+      dir = path.dirname(dir);
+    }
+  }
+  const parts = [];
+  let total = 0;
+  let realRoot = repoDir;
+  try {
+    realRoot = fs.realpathSync(repoDir);
+  } catch {
+    // lexical root stands
+  }
+  for (const dir of [...dirs].sort()) {
+    const file = path.join(dir, "CONTEXT.md");
+    if (!fs.existsSync(file)) continue;
+    try {
+      const real = fs.realpathSync(file);
+      if (real !== realRoot && !real.startsWith(`${realRoot}/`)) continue; // symlinked outside: never inject
+    } catch {
+      continue;
+    }
+    const content = fs.readFileSync(file, "utf8");
+    const rel = path.relative(repoDir, file);
+    const block = `Folder knowledge (${rel}):\n${content}`;
+    if (total + block.length > capChars) break;
+    total += block.length;
+    parts.push(block);
+  }
+  return parts.join("\n\n");
+}
+
 const hasConflictMarkers = (dir, files) =>
   files.some((file) => {
     try {
@@ -70,12 +113,13 @@ export class WorkerRunner {
     return new MergeTrain({ repoDir, testCommand: command });
   }
 
-  workerPrompt(card, findings = []) {
+  workerPrompt(card, findings = [], contextText = "") {
     const lines = [
       `You are a worker on card ${card.id}: ${card.title}`,
       `Goal: ${card.goal}`,
       `You may only change files under: ${card.scope.join(", ")}`,
     ];
+    if (contextText) lines.push(contextText);
     if (card.acceptance?.length) lines.push(`Acceptance criteria:\n${card.acceptance.map((a) => `- ${a}`).join("\n")}`);
     if (findings.length) {
       lines.push(
@@ -113,7 +157,7 @@ export class WorkerRunner {
    * reviewer agent. Blocking findings loop back to the worker under
    * decideReviewLoop's policy; advisory findings never block.
    */
-  async reviewLoop(card, worktree, repoDir = this.repoDir) {
+  async reviewLoop(card, worktree, repoDir = this.repoDir, contextText = "") {
     const train = this.trainFor(card, repoDir);
     let round = card.reviewRound || 0;
     let previousKeys = card.reviewKeys || [];
@@ -176,7 +220,7 @@ export class WorkerRunner {
         name: `worker-${card.id}`,
         cwd: worktree,
         tier: card.tier,
-        prompt: this.workerPrompt(card, blocking),
+        prompt: this.workerPrompt(card, blocking, contextText),
         budget: this.budgetOf(card),
       });
       usage = sumUsage(usage, fixStats);
@@ -240,11 +284,12 @@ export class WorkerRunner {
           await git(repoDir, ["worktree", "add", worktree, branch]);
         }
       }
+      const contextText = readContextFiles(repoDir, card.scope);
       const { report, stats: workerStats } = await this.runAgentSession({
         name: `worker-${id}`,
         cwd: worktree,
         tier: card.tier,
-        prompt: this.workerPrompt(card),
+        prompt: this.workerPrompt(card, [], contextText),
         budget: this.budgetOf(card),
       });
       if (workerStats) await this.board.updateCard(id, { usage: workerStats }).catch(() => {});
@@ -260,7 +305,7 @@ export class WorkerRunner {
         return { status: "failed", reason: "no-commits" };
       }
 
-      const review = await this.reviewLoop(card, worktree, repoDir);
+      const review = await this.reviewLoop(card, worktree, repoDir, contextText);
       let totalUsage = sumUsage(workerStats, review.usage);
       if (totalUsage) await this.board.updateCard(id, { usage: totalUsage }).catch(() => {});
       if (!review.ok) {

@@ -45,11 +45,13 @@ const engine = new PiEngine({
   extensions: [
     ...(routerOn ? [path.join(here, "extensions", "auto-router.js")] : []),
     path.join(here, "extensions", "director.js"),
+    path.join(here, "extensions", "docs.js"),
   ],
   appendSystemPrompt: [
     "You are the DIRECTOR in this chat: the user talks to you, you manage the work. You are the director of directors: specialist bots (see bot_list) each direct their own repo — delegate work inside a bot's repo to that bot with bot_send (it plans and runs its own board), or create cards bound to it with botId. Aggregate results and report to the user.",
     "Answer direct questions yourself. But anything that changes files, runs commands, or takes more than a step or two is a BOARD CARD, not your job: break it into cards (tight scope, honest tier fast|standard|strong, deps only on existing cards), create them with board_create_card, then run them in dependency order — board_run_many for independent cards so they execute in parallel, board_run_card for a single one.",
     "Report results honestly, including failures and blockages, with the reason. Never edit files or run shell commands yourself.",
+    "Folders may carry a CONTEXT.md with decisions and policies: read it (docs_read) before planning work in a folder, and record durable decisions there with docs_append_decision instead of re-deriving them.",
   ].join("\n"),
   args: env.PIDESK_MINI_PI_ARGS ? env.PIDESK_MINI_PI_ARGS.split(/\s+/).filter(Boolean) : [],
   env: {
@@ -186,6 +188,7 @@ const bots = new BotService({
       extensions: [
         ...(routerOn ? [path.join(here, "extensions", "auto-router.js")] : []),
         path.join(here, "extensions", "director.js"),
+        path.join(here, "extensions", "docs.js"),
       ],
       appendSystemPrompt: opts.appendSystemPrompt,
       env: {
