@@ -11,6 +11,7 @@
       <span id="conn" class="conn" title="server-sent events connection"></span>
       <h1>PiDesk Mini</h1>
       <span id="status" class="status" data-tone="idle">idle</span>
+      <button id="settings-toggle" type="button" aria-expanded="false" aria-controls="settings">settings</button>
       <button id="new-session" type="button" title="Start a fresh session (the old one stays on disk)">new</button>
       <button id="clear-queue" type="button" hidden>clear queue</button>
       <button id="stop" type="button" hidden>stop</button>
@@ -28,10 +29,14 @@
         <label class="control">thinking
           <select id="thinking-select" aria-label="thinking level"></select>
         </label>
-        <label class="control" title="Auto-compact at the end of a run when context exceeds this many tokens (empty = off)">compact &gt;
+      </div>
+      <section id="settings" hidden aria-label="settings">
+        <h2>Settings</h2>
+        <label class="control" title="Auto-compact at the end of a run when context exceeds this many tokens (empty = off)">auto-compact above (tokens)
           <input id="compact-threshold" type="number" min="0" step="1000" placeholder="off" aria-label="auto-compact threshold tokens" />
         </label>
-      </div>
+        <p class="hint">Empty means off. Checked at the end of each run; pi compacts once and the chat notices the result.</p>
+      </section>
       <div id="compose-row">
         <textarea id="input" rows="2" placeholder="Message pi…  (Enter sends, Shift+Enter newline, Ctrl+Enter steers)" autofocus></textarea>
         <button id="steer" type="button" hidden title="Correct the running turn">steer</button>

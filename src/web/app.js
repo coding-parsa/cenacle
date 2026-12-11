@@ -16,6 +16,8 @@ const modelInput = document.getElementById("model-input");
 const modelList = document.getElementById("model-list");
 const thinkingSelect = document.getElementById("thinking-select");
 const compactInput = document.getElementById("compact-threshold");
+const settingsPanel = document.getElementById("settings");
+const settingsToggle = document.getElementById("settings-toggle");
 
 let pinned = true;
 
@@ -242,6 +244,19 @@ async function loadOptions() {
     compactInput.value = data.compactionThresholdTokens ?? "";
   }
 }
+
+settingsToggle.addEventListener("click", () => {
+  settingsPanel.hidden = !settingsPanel.hidden;
+  settingsToggle.setAttribute("aria-expanded", String(!settingsPanel.hidden));
+  if (!settingsPanel.hidden) compactInput.focus();
+});
+
+compactInput.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    compactInput.blur(); // blur fires change, which saves
+  }
+});
 
 compactInput.addEventListener("change", async () => {
   const raw = compactInput.value.trim();
