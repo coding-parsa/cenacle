@@ -23,8 +23,6 @@ const modelList = document.getElementById("model-list");
 const thinkingSelect = document.getElementById("thinking-select");
 const compactInput = document.getElementById("compact-threshold");
 const settingsPanel = document.getElementById("settings");
-const boardPanel = document.getElementById("board");
-const boardToggle = document.getElementById("board-toggle");
 const boardList = document.getElementById("board-list");
 const settingsToggle = document.getElementById("settings-toggle");
 
@@ -407,14 +405,7 @@ async function loadBoard() {
   if (!rows.length) boardList.append(el("li", "card-empty", "no cards yet"));
 }
 
-boardToggle.addEventListener("click", async () => {
-  boardPanel.hidden = !boardPanel.hidden;
-  boardToggle.setAttribute("aria-expanded", String(!boardPanel.hidden));
-  if (!boardPanel.hidden) await loadBoard();
-});
-
-setInterval(() => {
-  if (!boardPanel.hidden) loadBoard();
-}, 3000);
+loadBoard();
+setInterval(loadBoard, 3000);
 
 loadOptions();
