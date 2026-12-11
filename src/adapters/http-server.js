@@ -99,6 +99,7 @@ export function createHttpServer({
   keepAliveMs = 25_000,
   board = null,
   runner = null,
+  director = null,
   getBaseSha = async () => null,
 }) {
   const clients = new Set();
@@ -193,6 +194,29 @@ export function createHttpServer({
         return sendJson(res, 200, { ok: true, cleared: await service.clearQueue() });
       } catch (err) {
         return sendJson(res, 500, { error: err.message });
+      }
+    }
+    if (pathname === "/api/director/state") {
+      if (req.method !== "GET") return methodNotAllowed(res, "GET");
+      if (!director) return sendJson(res, 404, { error: "director unavailable" });
+      return sendJson(res, 200, director.snapshot());
+    }
+    if (pathname === "/api/director/prompt") {
+      if (req.method !== "POST") return methodNotAllowed(res, "POST");
+      if (!director) return sendJson(res, 404, { error: "director unavailable" });
+      let body;
+      try {
+        body = await readJson(req, bodyLimit);
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.message });
+      }
+      const message = typeof body.message === "string" ? body.message.trim() : "";
+      if (!message) return sendJson(res, 400, { error: "message is required" });
+      try {
+        const result = await director.prompt(message);
+        return sendJson(res, 200, { ok: true, disposition: result.disposition });
+      } catch (err) {
+        return sendJson(res, 409, { error: err.message });
       }
     }
     if (pathname === "/api/board") {

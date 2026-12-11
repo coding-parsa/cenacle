@@ -11,6 +11,7 @@ import { createHttpServer } from "./adapters/http-server.js";
 import { ChatService } from "./app/chat-service.js";
 import { BoardStore } from "./board/board-store.js";
 import { WorkerRunner } from "./board/worker-runner.js";
+import { DirectorService } from "./app/director-service.js";
 import { execFileSync } from "node:child_process";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -120,8 +121,34 @@ const getBaseSha = async () => {
   }
 };
 
+const directorEngine = new PiEngine({
+  name: "director",
+  cwd: engine.opts.cwd,
+  sessionDir: path.join(dataDir, "director-sessions"),
+  bin: env.PI_BIN || "pi",
+  model: routerOn ? "router/auto" : env.PI_MODEL || "",
+  extensions: [
+    ...(routerOn ? [path.join(here, "extensions", "auto-router.js")] : []),
+    path.join(here, "extensions", "director.js"),
+  ],
+  appendSystemPrompt: [
+    "You are the DIRECTOR. You never edit files or run commands yourself.",
+    "Turn the goal into board cards with board_create_card: tight scope (exact paths), deps only on cards that already exist, tier by difficulty (fast=trivial, standard=normal coding, strong=hard/multi-file).",
+    "Then run cards with board_run_card in dependency order and report each result honestly, including failures and blockages. If a card is blocked, say exactly what the conflict or failure is.",
+  ].join("\n"),
+  env: {
+    HOME: env.HOME || os.homedir(),
+    PI_ROUTER_CHAIN: routerChain,
+    PIDESK_MINI_HTTP: `http://127.0.0.1:${env.PIDESK_MINI_PORT || 5190}`,
+    PIDESK_MINI_PORT: env.PIDESK_MINI_PORT || "5190",
+  },
+});
+const director = new DirectorService({ engine: directorEngine });
+await director.start().catch((err) => console.error(`director unavailable: ${err.message}`));
+
 const app = createHttpServer({
   service,
+  director,
   webRoot: path.join(here, "web"),
   host: env.PIDESK_MINI_HOST || "127.0.0.1",
   port: Number(env.PIDESK_MINI_PORT || 5190),
@@ -138,6 +165,7 @@ async function shutdown(signal) {
   shuttingDown = true;
   console.log(`pidesk-mini stopping (${signal})`);
   await app.stop();
+  await director.stop().catch(() => {});
   await service.stop();
   process.exit(0);
 }

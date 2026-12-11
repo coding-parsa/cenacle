@@ -395,7 +395,37 @@ async function loadBoard() {
     boardList.append(row);
   }
   if (!rows.length) boardList.append(el("li", "card-empty", "no cards yet"));
+  await loadDirectorLog();
 }
+
+async function loadDirectorLog() {
+  const response = await fetch("/api/director/state").catch(() => null);
+  if (!response || !response.ok) return;
+  const data = await response.json().catch(() => null);
+  const logEl = document.getElementById("director-log");
+  logEl.replaceChildren();
+  for (const message of (data && data.messages) || []) {
+    const text = (message.blocks || [])
+      .filter((b) => b.kind === "text")
+      .map((b) => b.text)
+      .join("");
+    if (text) logEl.append(el("div", `director-msg ${message.role}`, text));
+  }
+}
+
+document.getElementById("director-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const input = document.getElementById("director-input");
+  const message = input.value.trim();
+  if (!message) return;
+  input.value = "";
+  await fetch("/api/director/prompt", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ message }),
+  }).catch(() => null);
+  await loadDirectorLog();
+});
 
 boardToggle.addEventListener("click", async () => {
   boardPanel.hidden = !boardPanel.hidden;

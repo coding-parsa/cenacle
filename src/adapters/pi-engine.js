@@ -253,6 +253,8 @@ export class PiEngine {
     if (this.opts.model) args.push("--model", this.opts.model);
     if (this.opts.thinking) args.push("--thinking", this.opts.thinking);
     if (this.opts.extension) args.push("--extension", this.opts.extension);
+    for (const ext of this.opts.extensions || []) args.push("--extension", ext);
+    if (this.opts.appendSystemPrompt) args.push("--append-system-prompt", this.opts.appendSystemPrompt);
     args.push(...this.opts.args);
     return args;
   }

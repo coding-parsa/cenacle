@@ -1,0 +1,79 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import directorExtension from "../src/extensions/director.js";
+
+function setup(fetchImpl) {
+  const tools = new Map();
+  const commands = new Map();
+  globalThis.fetch = fetchImpl;
+  directorExtension({
+    registerTool(def) {
+      tools.set(def.name, def);
+    },
+    registerCommand(name, def) {
+      commands.set(name, def);
+    },
+    on() {},
+  });
+  return { tools, commands };
+}
+
+const jsonResponse = (status, body) => ({
+  ok: status >= 200 && status < 300,
+  status,
+  json: async () => body,
+});
+
+const textOf = (result) => result.content[0].text;
+
+test("board tools are registered with the expected names", () => {
+  const { tools } = setup(async () => jsonResponse(200, {}));
+  for (const name of ["board_list_cards", "board_create_card", "board_run_card"]) {
+    assert.ok(tools.has(name), `missing tool ${name}`);
+  }
+});
+
+test("create_card posts to the board API and returns the card id", async () => {
+  const calls = [];
+  const { tools } = setup(async (url, init) => {
+    calls.push({ url: String(url), init });
+    return jsonResponse(201, { card: { id: "t7", status: "queued" } });
+  });
+  const result = await tools.get("board_create_card").execute("c1", {
+    title: "T",
+    goal: "G",
+    scope: ["a.txt"],
+    tier: "fast",
+  });
+  assert.match(calls[0].url, /\/api\/board\/cards$/);
+  assert.match(textOf(result), /t7/);
+});
+
+test("run_card polls until the card reaches a terminal status", async () => {
+  let polls = 0;
+  const { tools } = setup(async (url) => {
+    if (String(url).endsWith("/run")) return jsonResponse(202, { started: "t1" });
+    polls += 1;
+    const statuses = ["running", "review", "merged"];
+    return jsonResponse(200, { cards: [{ id: "t1", status: statuses[Math.min(polls - 1, 2)] }] });
+  });
+  const result = await tools.get("board_run_card").execute("c1", { id: "t1" });
+  assert.match(textOf(result), /merged/);
+  assert.ok(polls >= 3);
+});
+
+test("run_card reports failure instead of hanging forever", async () => {
+  const { tools } = setup(async (url) => {
+    if (String(url).endsWith("/run")) return jsonResponse(202, { started: "t1" });
+    return jsonResponse(200, { cards: [{ id: "t1", status: "failed", failReason: "boom" }] });
+  });
+  const result = await tools.get("board_run_card").execute("c1", { id: "t1" });
+  assert.match(textOf(result), /failed/);
+  assert.match(textOf(result), /boom/);
+});
+
+test("a missing card is an error result, not a throw", async () => {
+  const { tools } = setup(async () => jsonResponse(404, { error: "card not found: t9" }));
+  const result = await tools.get("board_run_card").execute("c1", { id: "t9" });
+  assert.match(textOf(result), /not found/);
+});

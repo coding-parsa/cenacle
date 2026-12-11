@@ -247,6 +247,37 @@ test("running a missing card is 404 and a busy runner is 409", async () => {
   await server.stop();
 });
 
+test("director prompt and state round-trip", async () => {
+  const fakeDirector = {
+    prompts: [],
+    async prompt(text) {
+      fakeDirector.prompts.push(text);
+      return { disposition: "started" };
+    },
+    snapshot: () => ({ status: "idle", messages: [], queue: { steering: [], followUp: [] } }),
+    subscribe: () => () => {},
+  };
+  const { server, url } = await makeServer(fakeService(), { director: fakeDirector });
+  const posted = await fetch(`${url}/api/director/prompt`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ message: "plan this" }),
+  });
+  assert.equal(posted.status, 200);
+  assert.deepEqual(fakeDirector.prompts, ["plan this"]);
+  const empty = await fetch(`${url}/api/director/prompt`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ message: " " }),
+  });
+  assert.equal(empty.status, 400);
+  await empty.text();
+  const state = await fetch(`${url}/api/director/state`);
+  assert.equal(state.status, 200);
+  assert.equal((await state.json()).status, "idle");
+  await server.stop();
+});
+
 test("a bad body is 400 and an empty message is 400", async () => {
   const { server, url } = await makeServer();
   const bad = await fetch(`${url}/api/prompt`, { method: "POST", body: "{" });
