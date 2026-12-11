@@ -14,7 +14,14 @@ export class ChatService {
   /**
    * @param {{engine: import("../core/ports.js").AgentEngine, session?: ChatSession}} deps
    */
-  constructor({ engine, session = new ChatSession(), compactionThresholdTokens = null, onQueueChange = null }) {
+  constructor({
+    engine,
+    session = new ChatSession(),
+    compactionThresholdTokens = null,
+    onQueueChange = null,
+    maxRetries = 2,
+    retryDelayMs = 0,
+  }) {
     this.engine = engine;
     this.session = session;
     this.onQueueChange = onQueueChange;
@@ -26,6 +33,12 @@ export class ChatService {
     this.pendingSteers = [];
     this.engineDown = false;
     this.recoveryPromise = Promise.resolve();
+    this.maxRetries = maxRetries;
+    this.retryDelayMs = retryDelayMs;
+    this.lastUserText = null;
+    this.retryCount = 0;
+    this.retrying = false;
+    this.retryPromise = Promise.resolve();
     this.off = engine.onEvent((event) => this.receive(event));
   }
 
@@ -34,10 +47,18 @@ export class ChatService {
     // (message_start). If we sent it as a steer, mark it as one.
     if (event.type === "user_message") {
       const at = this.pendingSteers.indexOf(event.text);
-      if (at >= 0) {
-        this.pendingSteers.splice(at, 1);
-        event = { ...event, kind: "steer" };
+      event = { ...event, kind: at >= 0 ? "steer" : event.kind };
+      if (at >= 0) this.pendingSteers.splice(at, 1);
+      if (this.retrying) {
+        this.retrying = false;
+      } else {
+        this.lastUserText = event.text;
+        this.retryCount = 0;
       }
+    }
+    if (event.type === "text_end") {
+      this.lastUserText = null;
+      this.retryCount = 0;
     }
     this.session.apply(event);
     if ((event.type === "queue_update" || event.type === "user_message") && this.onQueueChange) {
@@ -65,6 +86,29 @@ export class ChatService {
       this.refreshStats();
       this.maybeCompact();
     }
+    // A model/provider error (not an engine crash, which the engine layer
+    // already recovers): re-send the delivered prompt a bounded number of
+    // times. pi's own retries and the router chain run inside each attempt.
+    if (event.type === "notice" && event.level === "error") this.maybeRetry();
+  }
+
+  maybeRetry() {
+    if (!this.lastUserText || this.retryCount >= this.maxRetries) return this.retryPromise;
+    const text = this.lastUserText;
+    this.retryCount += 1;
+    const attempt = this.retryCount;
+    this.retryPromise = this.retryPromise.then(async () => {
+      if (this.retryDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, this.retryDelayMs));
+      if (this.lastUserText !== text) return; // superseded or aborted meanwhile
+      this.receive({
+        type: "notice",
+        level: "warning",
+        text: `provider error — retrying (${attempt}/${this.maxRetries})`,
+      });
+      this.retrying = true;
+      await this.engine.prompt(text).catch(() => {});
+    });
+    return this.retryPromise;
   }
 
   /**
@@ -213,6 +257,8 @@ export class ChatService {
   }
 
   abort() {
+    this.lastUserText = null;
+    this.retryCount = 0;
     return this.engine.abort();
   }
 

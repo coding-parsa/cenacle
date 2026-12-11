@@ -16,15 +16,20 @@ const dataDir = env.PIDESK_MINI_DATA || path.join(os.homedir(), ".local", "share
 const sessionDir = path.join(dataDir, "sessions");
 fs.mkdirSync(sessionDir, { recursive: true });
 
+const routerOn = env.PIDESK_MINI_ROUTER !== "0";
+const routerChain =
+  env.PI_ROUTER_CHAIN ||
+  "opencode-go/muse-ember-1.1-free,opencode-go/subq-savant-1.4-free,openrouter/nvidia/nemotron-3-ultra-550b-a55b:free";
 const engine = new PiEngine({
   name: env.PIDESK_MINI_NAME || "pidesk-mini",
   cwd: env.PIDESK_MINI_CWD || os.homedir(),
   sessionDir,
   bin: env.PI_BIN || "pi",
-  model: env.PI_MODEL || "",
+  model: routerOn ? "router/auto" : env.PI_MODEL || "",
   thinking: env.PI_THINKING || "",
+  extension: routerOn ? path.join(here, "extensions", "auto-router.js") : null,
   args: env.PIDESK_MINI_PI_ARGS ? env.PIDESK_MINI_PI_ARGS.split(/\s+/).filter(Boolean) : [],
-  env: { HOME: env.HOME || os.homedir() },
+  env: { HOME: env.HOME || os.homedir(), PI_ROUTER_CHAIN: routerChain },
 });
 
 const compactThreshold = Number(env.PIDESK_MINI_COMPACT_THRESHOLD_TOKENS || 240_000);
@@ -34,6 +39,7 @@ const queueFile = path.join(dataDir, "queue.json");
 const service = new ChatService({
   engine,
   compactionThresholdTokens: compactThreshold > 0 ? compactThreshold : null,
+  retryDelayMs: Number(env.PIDESK_MINI_RETRY_DELAY_MS || 3000),
   onQueueChange: (queue) => {
     try {
       fs.writeFileSync(queueFile, JSON.stringify(queue));

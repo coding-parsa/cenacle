@@ -64,6 +64,13 @@ stop(): Promise<void>
 | POST | `/api/new-session` | – | `{ok:true,cancelled}` |
 | POST | `/api/compaction-threshold` | `{thresholdTokens}` | `{ok:true,compactionThresholdTokens}` |
 
+Resilience: pi crashes restart with backoff and the lost queue is re-sent;
+the undelivered queue is persisted to `queue.json` and restored after a
+server restart; a provider error on a delivered prompt re-sends it (bounded,
+`PIDESK_MINI_` retry delay), and the pi virtual-model router
+(`src/extensions/auto-router.js`, `router/auto`, chain in `PI_ROUTER_CHAIN`)
+advances to the next physical model when a turn fails.
+
 Auto-compaction policy: at `settled`, if context tokens pass the configured
 threshold, the service asks pi to compact once and notices the result.
 Default 240,000 tokens; set via `PIDESK_MINI_COMPACT_THRESHOLD_TOKENS` or the UI (empty in the UI turns it off until restart).

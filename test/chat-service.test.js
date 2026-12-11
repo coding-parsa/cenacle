@@ -259,6 +259,40 @@ test("restoreQueue re-sends a persisted queue after a server restart", async () 
   assert.deepEqual(service.snapshot().queue, { steering: [], followUp: [] });
 });
 
+test("a provider error on a delivered prompt re-sends it, with a cap", async () => {
+  const { engine, service } = make();
+  await service.prompt("do the thing");
+  const prompts = () => engine.calls.filter((c) => c[0] === "prompt").length;
+  assert.equal(prompts(), 1);
+  for (let i = 0; i < 5; i++) {
+    engine.emit({ type: "notice", level: "error", text: "429: provider down" });
+    await service.retryPromise;
+  }
+  assert.equal(prompts(), 3); // original + 2 retries, then it stops
+});
+
+test("a successful turn clears the retry budget", async () => {
+  const { engine, service } = make();
+  await service.prompt("do the thing");
+  engine.emit({ type: "notice", level: "error", text: "boom" });
+  await service.retryPromise;
+  engine.emit({ type: "text_end", index: 0, text: "done" });
+  engine.emit({ type: "user_message", text: "do the thing" });
+  engine.emit({ type: "notice", level: "error", text: "boom again" });
+  await service.retryPromise;
+  const prompts = engine.calls.filter((c) => c[0] === "prompt").length;
+  assert.equal(prompts, 3);
+});
+
+test("an engine crash notice does not trigger a prompt retry", async () => {
+  const { engine, service } = make();
+  await service.prompt("do the thing");
+  engine.emit({ type: "engine_error", message: "pi exited" });
+  await service.retryPromise;
+  const prompts = engine.calls.filter((c) => c[0] === "prompt").length;
+  assert.equal(prompts, 1);
+});
+
 test("abort is forwarded to the engine", async () => {
   const { engine, service } = make();
   await service.abort();

@@ -252,6 +252,7 @@ export class PiEngine {
     if (session) args.push("--session", session);
     if (this.opts.model) args.push("--model", this.opts.model);
     if (this.opts.thinking) args.push("--thinking", this.opts.thinking);
+    if (this.opts.extension) args.push("--extension", this.opts.extension);
     args.push(...this.opts.args);
     return args;
   }

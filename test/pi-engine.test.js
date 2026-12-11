@@ -165,6 +165,16 @@ test("new_session resets history and can be cancelled by pi", async () => {
   assert.ok((await cancelled.engine.history()).length > 0);
 });
 
+test("an extension path is passed to pi at spawn", async () => {
+  const { engine, log } = makeEngine({ args: ["--extension", "/tmp/ext.js"] });
+  engine.opts.args = ["--extension", "/tmp/ext.js"];
+  await engine.start();
+  const spawn = readLog(log).find((entry) => entry.spawn);
+  assert.ok(spawn.args.includes("--extension"));
+  assert.ok(spawn.args.includes("/tmp/ext.js"));
+  await engine.stop();
+});
+
 test("session stats and compact round-trip through pi", async () => {
   const { engine } = makeEngine({ env: { FAKE_CONTEXT_TOKENS: "5000" } });
   await engine.start();
