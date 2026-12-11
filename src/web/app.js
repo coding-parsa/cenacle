@@ -8,6 +8,8 @@ const input = document.getElementById("input");
 const composer = document.getElementById("composer");
 const statsEl = document.getElementById("stats");
 const sendBtn = document.getElementById("send");
+const queuePanel = document.getElementById("queue");
+const queueList = document.getElementById("queue-list");
 const queueChoice = document.getElementById("queue-choice");
 let isWorking = false;
 let pendingText = "";
@@ -66,6 +68,13 @@ function paint(view) {
   statsEl.dataset.over = String(view.stats.over);
   stopBtn.hidden = !isWorking;
   clearQueueBtn.hidden = !(view.queued > 0);
+  queuePanel.hidden = !(view.queued > 0);
+  queueList.replaceChildren();
+  for (const item of view.queueItems) {
+    const row = el("li", `queue-item ${item.kind === "steer" ? "steer" : "followup"}`);
+    row.append(el("span", "queue-kind", item.kind === "steer" ? "steer" : "follow-up"), el("span", "queue-text", item.text));
+    queueList.append(row);
+  }
   log.replaceChildren();
   for (const message of view.messages) {
     const row = el("article", `message ${message.role}`);

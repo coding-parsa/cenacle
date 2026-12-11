@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { blockView, comboView, filterModels, fmtElapsed, fmtTokens, messageView, modelChoices, moveIndex, statsView, statusView, thinkingOptions, toolSummary, viewModel } from "../src/web/render.js";
+import { blockView, comboView, filterModels, fmtElapsed, fmtTokens, messageView, modelChoices, moveIndex, queueView, statsView, statusView, thinkingOptions, toolSummary, viewModel } from "../src/web/render.js";
 
 test("fmtTokens compacts big counts", () => {
   assert.equal(fmtTokens(950), "950");
@@ -147,6 +147,16 @@ test("thinking options mark the current level", () => {
   assert.equal(list[0].selected, false);
 });
 
+test("queueView lists steering then follow-ups with their kinds", () => {
+  assert.deepEqual(queueView({ steering: ["a"], followUp: ["b", "c"] }), [
+    { kind: "steer", text: "a" },
+    { kind: "followUp", text: "b" },
+    { kind: "followUp", text: "c" },
+  ]);
+  assert.deepEqual(queueView({ steering: [], followUp: [] }), []);
+  assert.deepEqual(queueView(undefined), []);
+});
+
 test("the whole view model counts the queue", () => {
   const view = viewModel({
     status: "working",
@@ -166,4 +176,16 @@ test("the whole view model counts the queue", () => {
   });
   assert.equal(rich.stats.label, "300k/400k · 75% · $1.00");
   assert.equal(rich.stats.over, true);
+  assert.deepEqual(
+    viewModel({
+      status: "working",
+      messages: [],
+      queue: { steering: ["s"], followUp: ["f1", "f2"] },
+    }).queueItems,
+    [
+      { kind: "steer", text: "s" },
+      { kind: "followUp", text: "f1" },
+      { kind: "followUp", text: "f2" },
+    ],
+  );
 });

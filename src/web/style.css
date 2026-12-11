@@ -181,6 +181,29 @@ button:hover { border-color: var(--accent); }
 .notice.warning { color: var(--warn); }
 .notice.error { color: var(--err); }
 
+.queue {
+  border-top: 1px solid var(--line);
+  padding: 8px 0 0;
+  font-size: 12px;
+}
+.queue[hidden] { display: none; }
+.queue-head { color: var(--dim); letter-spacing: 0.05em; margin-bottom: 4px; }
+#queue-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.queue-item {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+.queue-item.steer { border-style: dashed; }
+.queue-kind { color: var(--dim); white-space: nowrap; }
+.queue-item.steer .queue-kind { color: var(--warn); }
+.queue-item.followup .queue-kind { color: var(--accent); }
+.queue-text { overflow-wrap: anywhere; unicode-bidi: plaintext; }
+
 #composer {
   display: flex;
   flex-direction: column;

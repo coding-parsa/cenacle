@@ -132,12 +132,23 @@ export function thinkingOptions(levels = [], selection = null) {
   return (levels || []).map((level) => ({ value: level, label: level, selected: level === current }));
 }
 
+/** The queued messages pi is holding, steering first (it lands sooner). */
+export function queueView(queue) {
+  const steering = (queue && queue.steering) || [];
+  const followUp = (queue && queue.followUp) || [];
+  return [
+    ...steering.map((text) => ({ kind: "steer", text })),
+    ...followUp.map((text) => ({ kind: "followUp", text })),
+  ];
+}
+
 export function viewModel(snapshot, now = Date.now()) {
   const queue = snapshot.queue || {};
   return {
     status: statusView(snapshot.status || "idle"),
     messages: (snapshot.messages || []).map((message) => messageView(message, now)),
     queued: (queue.steering || []).length + (queue.followUp || []).length,
+    queueItems: queueView(queue),
     stats: statsView(snapshot.stats || null, snapshot.compactionThresholdTokens ?? null),
   };
 }
