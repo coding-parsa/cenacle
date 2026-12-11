@@ -28,3 +28,13 @@ Decisions:
   `standard`, `strong`); `risk` is derived from scope paths later, not a
   card field. The pi virtual-model router (`router/auto`) is the execution
   safety net under the tier, not a second classifier.
+
+## The harness is not code-only
+
+Cards carry `acceptance` (criteria the deliverable must meet) and an
+optional `verifyCommand`. The red-team gate checks whatever the card says:
+for code that is tests + scope diff; for SEO it is artifact existence,
+structure and links; for video it is media probes (duration/streams) plus
+the rubric. Verification is against the card's own acceptance list, never
+against the reviewer's invented taste. Subjective quality stays advisory;
+only reproducible failures block the merge.

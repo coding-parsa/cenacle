@@ -122,6 +122,19 @@ test("absolute or parent-escaping scope paths are refused", async () => {
   assert.equal(ok.status, "queued");
 });
 
+test("acceptance criteria and a verify command ride on the card", async () => {
+  const { store } = tempBoard();
+  const c = await store.createCard(card({
+    acceptance: ["hello.txt exists", "contains exactly: hi"],
+    verifyCommand: ["node", "-e", "process.exit(0)"],
+  }));
+  assert.deepEqual(c.acceptance, ["hello.txt exists", "contains exactly: hi"]);
+  assert.deepEqual(c.verifyCommand, ["node", "-e", "process.exit(0)"]);
+  const plain = await store.createCard(card({ title: "Plain" }));
+  assert.deepEqual(plain.acceptance, []);
+  assert.equal(plain.verifyCommand, null);
+});
+
 test("unknown card ids throw", async () => {
   const { store } = tempBoard();
   assert.throws(() => store.getCard("t404"), /not found/);
