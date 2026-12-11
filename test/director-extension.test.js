@@ -138,6 +138,19 @@ test("create_card stamps the bot identity from the environment when present", as
   delete process.env.PIDESK_MINI_BOT_ID;
 });
 
+test("run_many treats a card that never appears as refused, not a 15-minute wait", async () => {
+  process.env.PIDESK_MINI_DIRECTOR_POLL_MS = "5";
+  process.env.PIDESK_MINI_DIRECTOR_TIMEOUT_MS = "30000";
+  const { tools } = setup(async (url) => {
+    if (String(url).endsWith("/run")) return jsonResponse(202, { started: "t9" });
+    return jsonResponse(200, { cards: [] });
+  });
+  const startedAt = Date.now();
+  const result = await tools.get("board_run_many").execute("c1", { ids: ["t9"] });
+  assert.ok(Date.now() - startedAt < 5000, "should stop polling for a missing card");
+  assert.match(textOf(result), /t9/);
+});
+
 test("a missing card is an error result, not a throw", async () => {
   const { tools } = setup(async () => jsonResponse(404, { error: "card not found: t9" }));
   const result = await tools.get("board_run_card").execute("c1", { id: "t9" });

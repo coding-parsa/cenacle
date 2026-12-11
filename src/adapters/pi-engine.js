@@ -331,6 +331,9 @@ export class PiEngine {
   async switchSession(file) {
     const dir = this.opts.sessionDir ? path.resolve(this.opts.sessionDir) : null;
     const resolved = path.resolve(String(file || ""));
+    if (!resolved.endsWith(".jsonl")) {
+      throw new Error(`session file must be a .jsonl session file: ${file}`);
+    }
     if (!dir || (resolved !== dir && !resolved.startsWith(`${dir}/`))) {
       throw new Error(`session file is outside the session dir: ${file}`);
     }
@@ -389,6 +392,7 @@ export class PiEngine {
     });
     child.on("error", (err) => {
       this.emit({ type: "engine_error", message: err.message });
+      this.failPending(err); // a spawn failure must reject the handshake now, not at timeout
     });
     child.on("exit", (code, signal) => this.onExit(child, code, signal));
     return child;

@@ -190,6 +190,25 @@ test("listSessions reads headers/names/counts and switch_session resets history"
   await assert.rejects(() => engine.switchSession("/etc/passwd"), /session/);
 });
 
+test("a missing pi binary fails the handshake fast instead of timing out", async () => {
+  const dir = tempDir();
+  const engine = new PiEngine({
+    bin: "/definitely/not/pi-binary-xyz",
+    cwd: dir,
+    sessionDir: dir,
+    handshakeTimeoutMs: 30_000,
+  });
+  engines.push(engine);
+  const startedAt = Date.now();
+  await assert.rejects(() => engine.start(), /ENOENT|spawn/i);
+  assert.ok(Date.now() - startedAt < 10_000, "handshake should fail fast on ENOENT");
+});
+
+test("switchSession refuses non-session files before asking pi", async () => {
+  const { engine, dir } = makeEngine();
+  await assert.rejects(() => engine.switchSession(path.join(dir, "sessions", "notes.txt")), /session file/);
+});
+
 test("an extension path is passed to pi at spawn", async () => {
   const { engine, log } = makeEngine({ args: ["--extension", "/tmp/ext.js"] });
   engine.opts.args = ["--extension", "/tmp/ext.js"];

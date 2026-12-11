@@ -144,15 +144,19 @@ export default function directorTools(pi) {
       const ids = params.ids || [];
       if (!ids.length) return result("no card ids given");
       const lines = [];
+      const pending = new Set();
       for (const id of ids) {
         const started = await call(`/api/board/cards/${encodeURIComponent(id)}/run`, { method: "POST" });
-        if (started.status !== 202) lines.push(`${id}: refused (HTTP ${started.status}): ${started.body.error || ""}`);
+        if (started.status !== 202) {
+          lines.push(`${id}: refused (HTTP ${started.status}): ${started.body.error || ""}`);
+        } else {
+          pending.add(id);
+        }
       }
-      const wanted = new Set(ids);
       const deadline = Date.now() + runTimeoutMs();
       let failures = 0;
       const terminal = new Map();
-      while (Date.now() < deadline) {
+      while (pending.size && Date.now() < deadline) {
         if (signal?.aborted) return result([...lines, ...terminal.values()].join("\n") || "aborted");
         await new Promise((resolve) => setTimeout(resolve, pollMs()));
         const { status, body } = await call("/api/board");
@@ -162,14 +166,20 @@ export default function directorTools(pi) {
           continue;
         }
         failures = 0;
-        for (const card of body.cards || []) {
-          if (wanted.has(card.id) && ["merged", "failed", "blocked"].includes(card.status)) {
-            terminal.set(card.id, summarize(card));
+        const byId = new Map((body.cards || []).map((c) => [c.id, c]));
+        for (const id of [...pending]) {
+          const card = byId.get(id);
+          if (!card) {
+            lines.push(`${id}: disappeared from board`);
+            pending.delete(id);
+          } else if (["merged", "failed", "blocked"].includes(card.status)) {
+            terminal.set(id, summarize(card));
+            pending.delete(id);
           }
         }
-        if (terminal.size === wanted.size) break;
       }
-      return result([...lines, ...terminal.values()].join("\n") || "no results (timeout)");
+      for (const id of pending) lines.push(`${id}: still ${"running"} after timeout`);
+      return result([...lines, ...terminal.values()].join("\n") || "no results");
     },
   });
 

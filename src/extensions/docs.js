@@ -53,7 +53,11 @@ export default function docsTools(pi) {
       if (!dir) return result(`refused: path is outside the working directory: ${params.path}`);
       const file = path.join(dir, "CONTEXT.md");
       if (!fs.existsSync(file)) return result(`no CONTEXT.md in ${params.path} yet`);
-      return result(fs.readFileSync(file, "utf8"));
+      try {
+        return result(fs.readFileSync(file, "utf8"));
+      } catch (err) {
+        return result(`docs_read failed: ${err.message}`);
+      }
     },
   });
 
@@ -78,8 +82,12 @@ export default function docsTools(pi) {
       if (content.length > MAX_CONTENT_CHARS) {
         return result(`refused: content too large (${content.length} chars, max ${MAX_CONTENT_CHARS})`);
       }
-      fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(path.join(dir, "CONTEXT.md"), content);
+      try {
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, "CONTEXT.md"), content);
+      } catch (err) {
+        return result(`docs_write failed: ${err.message}`);
+      }
       return result(`wrote ${path.join(params.path, "CONTEXT.md")}`);
     },
   });
@@ -102,7 +110,11 @@ export default function docsTools(pi) {
     async execute(_toolCallId, params) {
       const dir = resolveInside(params.path);
       if (!dir) return result(`refused: path is outside the working directory: ${params.path}`);
-      fs.mkdirSync(dir, { recursive: true });
+      try {
+        fs.mkdirSync(dir, { recursive: true });
+      } catch (err) {
+        return result(`docs failed: ${err.message}`);
+      }
       const file = path.join(dir, "CONTEXT.md");
       const existing = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : `# ${path.basename(dir)}\n`;
       const entry = `- ${params.decision} — because: ${params.why} (${new Date().toISOString().slice(0, 10)})`;
@@ -112,7 +124,11 @@ export default function docsTools(pi) {
       if (next.length > MAX_CONTENT_CHARS) {
         return result(`refused: CONTEXT.md would exceed ${MAX_CONTENT_CHARS} chars`);
       }
-      fs.writeFileSync(file, next);
+      try {
+        fs.writeFileSync(file, next);
+      } catch (err) {
+        return result(`docs_append_decision failed: ${err.message}`);
+      }
       return result(`recorded decision in ${path.join(params.path, "CONTEXT.md")}`);
     },
   });

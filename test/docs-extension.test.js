@@ -98,6 +98,17 @@ test("oversized CONTEXT content is refused instead of filling the disk", async (
   }
 });
 
+test("writing docs onto an existing file path returns an error result, not a throw", async () => {
+  const { dir, tools, restore } = setup();
+  try {
+    fs.writeFileSync(path.join(dir, "afile"), "x");
+    const result = await tools.get("docs_write").execute("c1", { path: "afile", content: "y" });
+    assert.match(textOf(result), /failed|error/i);
+  } finally {
+    restore();
+  }
+});
+
 test("reading a folder without CONTEXT.md says so clearly", async () => {
   const { tools, restore } = setup();
   try {
