@@ -14,10 +14,12 @@ export class ChatService {
   /**
    * @param {{engine: import("../core/ports.js").AgentEngine, session?: ChatSession}} deps
    */
-  constructor({ engine, session = new ChatSession() }) {
+  constructor({ engine, session = new ChatSession(), compactionThresholdTokens = null }) {
     this.engine = engine;
     this.session = session;
     this.subscribers = new Set();
+    this.compactionThresholdTokens = compactionThresholdTokens;
+    this.compactionPromise = Promise.resolve();
     this.off = engine.onEvent((event) => this.receive(event));
   }
 
@@ -30,6 +32,37 @@ export class ChatService {
         // one broken subscriber must never take the engine down
       }
     }
+    if (event.type === "settled") this.maybeCompact();
+  }
+
+  setCompactionThreshold(value) {
+    this.compactionThresholdTokens = value == null ? null : Number(value);
+  }
+
+  /**
+   * Our compaction policy, checked at the end of a run (settled): when the
+   * live context estimate passes the threshold, ask pi to compact once.
+   * pi's own auto-compaction stays untouched; this is only the tripwire.
+   */
+  maybeCompact() {
+    const threshold = this.compactionThresholdTokens;
+    if (!threshold || !this.engine.sessionStats || !this.engine.compact) return this.compactionPromise;
+    this.compactionPromise = (async () => {
+      try {
+        const stats = await this.engine.sessionStats();
+        const tokens = stats && stats.contextUsage ? stats.contextUsage.tokens : null;
+        if (tokens == null || tokens <= threshold) return;
+        const result = await this.engine.compact();
+        this.receive({
+          type: "notice",
+          level: "info",
+          text: `compacted: ${result.tokensBefore} → ~${result.estimatedTokensAfter} tokens`,
+        });
+      } catch (err) {
+        this.receive({ type: "notice", level: "warning", text: `auto-compact skipped: ${err.message}` });
+      }
+    })();
+    return this.compactionPromise;
   }
 
   subscribe(listener) {
@@ -95,7 +128,7 @@ export class ChatService {
       this.engine.availableModels(),
       this.engine.availableThinkingLevels(),
     ]);
-    return { models, levels, selection: this.selection() };
+    return { models, levels, selection: this.selection(), compactionThresholdTokens: this.compactionThresholdTokens };
   }
 
   setModel(provider, modelId) {
@@ -107,7 +140,11 @@ export class ChatService {
   }
 
   snapshot() {
-    return { ...this.session.snapshot(), selection: this.selection() };
+    return {
+      ...this.session.snapshot(),
+      selection: this.selection(),
+      compactionThresholdTokens: this.compactionThresholdTokens,
+    };
   }
 
   async stop() {

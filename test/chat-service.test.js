@@ -10,6 +10,17 @@ function fakeEngine() {
     calls,
     started: false,
     stopped: false,
+    contextTokens: 500,
+    compactions: 0,
+    async sessionStats() {
+      return { contextUsage: { tokens: this.contextTokens, contextWindow: 1000, percent: null } };
+    },
+    async compact() {
+      this.compactions += 1;
+      const before = this.contextTokens;
+      this.contextTokens = 0;
+      return { summary: "s", firstKeptEntryId: "x", tokensBefore: before, estimatedTokensAfter: 10 };
+    },
     selection: { model: { provider: "fake", id: "one" }, thinkingLevel: "low" },
     selectionSnapshot() {
       return structuredClone(this.selection);
@@ -142,6 +153,37 @@ test("newSession clears the transcript only when pi accepts", async () => {
   cancelled.service.receive({ type: "user_message", text: "keep me" });
   assert.deepEqual(await cancelled.service.newSession(), { cancelled: true });
   assert.equal(cancelled.service.snapshot().messages.length, 1);
+});
+
+test("compaction runs at settle when context passes the threshold, once", async () => {
+  const { engine, service } = make();
+  service.setCompactionThreshold(100);
+  service.receive({ type: "settled" });
+  await service.compactionPromise;
+  assert.equal(engine.compactions, 1);
+  service.receive({ type: "settled" });
+  await service.compactionPromise;
+  assert.equal(engine.compactions, 1); // context now under the threshold
+});
+
+test("no compaction under the threshold or when it is off", async () => {
+  const { engine, service } = make();
+  service.receive({ type: "settled" });
+  await service.compactionPromise;
+  assert.equal(engine.compactions, 0);
+  service.setCompactionThreshold(10_000);
+  service.receive({ type: "settled" });
+  await service.compactionPromise;
+  assert.equal(engine.compactions, 0);
+});
+
+test("the threshold rides in the snapshot and options", async () => {
+  const { service } = make();
+  service.setCompactionThreshold(1234);
+  assert.equal(service.snapshot().compactionThresholdTokens, 1234);
+  assert.equal((await service.options()).compactionThresholdTokens, 1234);
+  service.setCompactionThreshold(null);
+  assert.equal(service.snapshot().compactionThresholdTokens, null);
 });
 
 test("abort is forwarded to the engine", async () => {

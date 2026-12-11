@@ -62,6 +62,11 @@ stop(): Promise<void>
 | POST | `/api/steer` | `{message}` | `{ok:true,disposition}` |
 | POST | `/api/clear-queue` | – | `{ok:true,cleared:{steering,followUp}}` |
 | POST | `/api/new-session` | – | `{ok:true,cancelled}` |
+| POST | `/api/compaction-threshold` | `{thresholdTokens}` | `{ok:true,compactionThresholdTokens}` |
+
+Auto-compaction policy: at `settled`, if context tokens pass the configured
+threshold, the service asks pi to compact once and notices the result.
+Default off; set via `PIDESK_MINI_COMPACT_THRESHOLD_TOKENS` or the UI.
 | POST | `/api/abort` | – | `{ok:true}` |
 | GET | `/api/options` | – | `{models, levels, selection}` |
 | POST | `/api/model` | `{provider, modelId}` | `{ok:true, selection}` |

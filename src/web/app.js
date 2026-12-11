@@ -15,6 +15,7 @@ const conn = document.getElementById("conn");
 const modelInput = document.getElementById("model-input");
 const modelList = document.getElementById("model-list");
 const thinkingSelect = document.getElementById("thinking-select");
+const compactInput = document.getElementById("compact-threshold");
 
 let pinned = true;
 
@@ -237,7 +238,20 @@ async function loadOptions() {
     modelList.hidden = true;
   }
   fillSelect(thinkingSelect, thinkingOptions(data.levels, data.selection));
+  if (document.activeElement !== compactInput) {
+    compactInput.value = data.compactionThresholdTokens ?? "";
+  }
 }
+
+compactInput.addEventListener("change", async () => {
+  const raw = compactInput.value.trim();
+  const value = raw === "" ? null : Number(raw);
+  if (value !== null && (!Number.isFinite(value) || value <= 0)) {
+    await loadOptions();
+    return;
+  }
+  await postJson("/api/compaction-threshold", { thresholdTokens: value });
+});
 
 modelInput.addEventListener("focus", openCombo);
 modelInput.addEventListener("input", () => {

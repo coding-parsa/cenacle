@@ -20,6 +20,7 @@ let model = { id: "fake-model", name: "Fake One", provider: "fake" };
 let thinkingLevel = "off";
 const queued = { steering: [], followUp: [] };
 let freshSession = false;
+let contextTokens = Number(process.env.FAKE_CONTEXT_TOKENS || 0);
 const queueUpdate = () => out({ type: "queue_update", steering: [...queued.steering], followUp: [...queued.followUp] });
 
 function respond(cmd, data, success = true, error) {
@@ -166,6 +167,21 @@ function handle(cmd) {
     streaming = false;
     out({ type: "agent_settled", aborted: true });
     respond(cmd, {});
+    return;
+  }
+  if (cmd.type === "get_session_stats") {
+    respond(cmd, {
+      sessionId: "s1",
+      contextUsage: { tokens: contextTokens || null, contextWindow: 200000, percent: null },
+    });
+    return;
+  }
+  if (cmd.type === "compact") {
+    const before = contextTokens;
+    contextTokens = 0;
+    respond(cmd, { summary: "compacted", firstKeptEntryId: "x", tokensBefore: before, estimatedTokensAfter: 100 });
+    out({ type: "compaction_start", reason: "manual" });
+    out({ type: "compaction_end", result: {}, aborted: false });
     return;
   }
   if (cmd.type === "prompt") {

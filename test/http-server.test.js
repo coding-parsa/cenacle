@@ -13,6 +13,7 @@ function fakeService() {
     steered: [],
     clears: 0,
     news: 0,
+    threshold: null,
     aborts: 0,
     model: null,
     thinking: null,
@@ -40,6 +41,9 @@ function fakeService() {
     async clearQueue() {
       service.clears += 1;
       return { steering: ["a"], followUp: [] };
+    },
+    setCompactionThreshold(n) {
+      service.threshold = n;
     },
     async newSession() {
       service.news += 1;
@@ -126,6 +130,33 @@ test("new-session reaches the service", async () => {
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { ok: true, cancelled: false });
   assert.equal(service.news, 1);
+  await server.stop();
+});
+
+test("compaction threshold is settable and validated", async () => {
+  const { server, service, url } = await makeServer();
+  const json = { "content-type": "application/json" };
+  const bad = await fetch(`${url}/api/compaction-threshold`, {
+    method: "POST",
+    headers: json,
+    body: JSON.stringify({ thresholdTokens: -5 }),
+  });
+  assert.equal(bad.status, 400);
+  await bad.text();
+  const good = await fetch(`${url}/api/compaction-threshold`, {
+    method: "POST",
+    headers: json,
+    body: JSON.stringify({ thresholdTokens: 50000 }),
+  });
+  assert.equal(good.status, 200);
+  assert.equal(service.threshold, 50000);
+  const off = await fetch(`${url}/api/compaction-threshold`, {
+    method: "POST",
+    headers: json,
+    body: JSON.stringify({ thresholdTokens: null }),
+  });
+  assert.equal(off.status, 200);
+  assert.equal(service.threshold, null);
   await server.stop();
 });
 

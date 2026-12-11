@@ -28,6 +28,9 @@
         <label class="control">thinking
           <select id="thinking-select" aria-label="thinking level"></select>
         </label>
+        <label class="control" title="Auto-compact at the end of a run when context exceeds this many tokens (empty = off)">compact &gt;
+          <input id="compact-threshold" type="number" min="0" step="1000" placeholder="off" aria-label="auto-compact threshold tokens" />
+        </label>
       </div>
       <div id="compose-row">
         <textarea id="input" rows="2" placeholder="Message pi…  (Enter sends, Shift+Enter newline, Ctrl+Enter steers)" autofocus></textarea>

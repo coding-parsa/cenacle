@@ -165,6 +165,18 @@ test("new_session resets history and can be cancelled by pi", async () => {
   assert.ok((await cancelled.engine.history()).length > 0);
 });
 
+test("session stats and compact round-trip through pi", async () => {
+  const { engine } = makeEngine({ env: { FAKE_CONTEXT_TOKENS: "5000" } });
+  await engine.start();
+  const stats = await engine.sessionStats();
+  assert.equal(stats.contextUsage.tokens, 5000);
+  const result = await engine.compact();
+  assert.equal(result.tokensBefore, 5000);
+  assert.equal(result.estimatedTokensAfter, 100);
+  const after = await engine.sessionStats();
+  assert.equal(after.contextUsage.tokens, null);
+});
+
 test("a prompt while streaming is queued as followUp", async () => {
   const { engine, log } = makeEngine();
   await engine.start();

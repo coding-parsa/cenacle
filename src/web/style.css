@@ -160,6 +160,17 @@ button:hover { border-color: var(--accent); }
 .control select:hover { border-color: var(--accent); }
 .control select:focus { outline: none; border-color: var(--accent); }
 .control select:disabled { opacity: 0.5; cursor: default; }
+.control input[type="number"] {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 3px 6px;
+  font: inherit;
+  font-size: 12px;
+  width: 90px;
+}
+.control input[type="number"]:focus { outline: none; border-color: var(--accent); }
 .combo { position: relative; display: inline-flex; }
 .combo input {
   background: var(--panel);

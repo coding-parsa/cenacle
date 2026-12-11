@@ -192,6 +192,21 @@ export function createHttpServer({
         return sendJson(res, 500, { error: err.message });
       }
     }
+    if (pathname === "/api/compaction-threshold") {
+      if (req.method !== "POST") return methodNotAllowed(res, "POST");
+      let body;
+      try {
+        body = await readJson(req, bodyLimit);
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.message });
+      }
+      const value = body.thresholdTokens;
+      if (value !== null && (!Number.isFinite(value) || value <= 0)) {
+        return sendJson(res, 400, { error: "thresholdTokens must be a positive number or null" });
+      }
+      service.setCompactionThreshold(value);
+      return sendJson(res, 200, { ok: true, compactionThresholdTokens: value });
+    }
     if (pathname === "/api/new-session") {
       if (req.method !== "POST") return methodNotAllowed(res, "POST");
       try {

@@ -471,6 +471,15 @@ export class PiEngine {
     };
   }
 
+  sessionStats() {
+    return this.request("get_session_stats");
+  }
+
+  compact(customInstructions) {
+    const payload = customInstructions ? { customInstructions } : {};
+    return this.request("compact", payload, 300_000);
+  }
+
   async newSession() {
     const data = await this.request("new_session", {}, 120_000);
     const cancelled = !!(data && data.cancelled);
