@@ -28,9 +28,19 @@ const engine = new PiEngine({
 });
 
 const compactThreshold = Number(env.PIDESK_MINI_COMPACT_THRESHOLD_TOKENS || 240_000);
+// pi keeps its queue only in memory; persist the undelivered remainder so a
+// server restart can re-send it (delivered history is pi's session file).
+const queueFile = path.join(dataDir, "queue.json");
 const service = new ChatService({
   engine,
   compactionThresholdTokens: compactThreshold > 0 ? compactThreshold : null,
+  onQueueChange: (queue) => {
+    try {
+      fs.writeFileSync(queueFile, JSON.stringify(queue));
+    } catch {
+      // a lost snapshot only risks re-sending on the next restart
+    }
+  },
 });
 
 let started = false;
@@ -48,6 +58,12 @@ if (started) {
     for (const event of await service.history()) service.receive(event);
   } catch (err) {
     service.receive({ type: "notice", level: "warning", text: `history unavailable: ${err.message}` });
+  }
+  try {
+    const saved = JSON.parse(fs.readFileSync(queueFile, "utf8"));
+    await service.restoreQueue(saved);
+  } catch {
+    // no saved queue (first run) — nothing to restore
   }
 }
 

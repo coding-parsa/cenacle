@@ -14,9 +14,10 @@ export class ChatService {
   /**
    * @param {{engine: import("../core/ports.js").AgentEngine, session?: ChatSession}} deps
    */
-  constructor({ engine, session = new ChatSession(), compactionThresholdTokens = null }) {
+  constructor({ engine, session = new ChatSession(), compactionThresholdTokens = null, onQueueChange = null }) {
     this.engine = engine;
     this.session = session;
+    this.onQueueChange = onQueueChange;
     this.subscribers = new Set();
     this.compactionThresholdTokens = compactionThresholdTokens;
     this.compactionPromise = Promise.resolve();
@@ -39,6 +40,13 @@ export class ChatService {
       }
     }
     this.session.apply(event);
+    if ((event.type === "queue_update" || event.type === "user_message") && this.onQueueChange) {
+      try {
+        this.onQueueChange(structuredClone(this.session.queue));
+      } catch {
+        // persistence must never take the chat down
+      }
+    }
     for (const listener of this.subscribers) {
       try {
         listener(event);
@@ -174,6 +182,25 @@ export class ChatService {
     this.pendingSteers = [];
     this.receive({ type: "queue_update", steering: [], followUp: [] });
     return cleared;
+  }
+
+  /**
+   * Re-send a queue persisted before a server restart. pi keeps its queue
+   * only in memory, so this is the one piece of state we own on disk.
+   */
+  async restoreQueue(queue) {
+    const steering = (queue && queue.steering) || [];
+    const followUp = (queue && queue.followUp) || [];
+    if (!steering.length && !followUp.length) return;
+    this.pendingSteers.push(...steering);
+    this.receive({ type: "queue_update", steering: [...steering], followUp: [...followUp] });
+    for (const text of steering) await this.engine.steer(text).catch(() => {});
+    for (const text of followUp) await this.engine.prompt(text).catch(() => {});
+    this.receive({
+      type: "notice",
+      level: "warning",
+      text: `restored ${steering.length + followUp.length} queued message(s) after restart`,
+    });
   }
 
   /** Start a fresh pi session. The old transcript stays on disk in pi's session file. */

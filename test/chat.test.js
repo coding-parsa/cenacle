@@ -157,6 +157,15 @@ test("an engine crash closes a running tool as interrupted, not forever-running"
   assert.match(tool.output, /interrupted/);
 });
 
+test("delivery removes the matching entry from the queue snapshot", () => {
+  const s = session();
+  s.apply({ type: "queue_update", steering: ["s"], followUp: ["f1", "f2"] });
+  s.apply({ type: "user_message", text: "f1" });
+  assert.deepEqual(s.snapshot().queue, { steering: ["s"], followUp: ["f2"] });
+  s.apply({ type: "user_message", text: "s", kind: "steer" });
+  assert.deepEqual(s.snapshot().queue, { steering: [], followUp: ["f2"] });
+});
+
 test("ids are unique and stable across messages", () => {
   const s = session();
   s.addUser("a");

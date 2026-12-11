@@ -42,6 +42,11 @@ export class ChatSession {
       blocks: [{ kind, text: String(text), done: true }],
     };
     this.messages.push(message);
+    // Delivered now, so it leaves the queue snapshot (pi does not always
+    // re-emit an empty queue_update for a prompt that started a run).
+    const list = kind === "steer" ? this.queue.steering : this.queue.followUp;
+    const at = list.indexOf(String(text));
+    if (at >= 0) list.splice(at, 1);
     // A steer rides beside the running turn; it must not close the assistant
     // message the deltas are still landing in.
     if (kind !== "steer") this.currentId = null;

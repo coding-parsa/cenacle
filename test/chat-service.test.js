@@ -88,9 +88,9 @@ function fakeEngine() {
   };
 }
 
-const make = () => {
+const make = (opts = {}) => {
   const engine = fakeEngine();
-  const service = new ChatService({ engine, session: new ChatSession({ now: () => 5 }) });
+  const service = new ChatService({ engine, session: new ChatSession({ now: () => 5 }), ...opts });
   return { engine, service };
 };
 
@@ -228,6 +228,35 @@ test("after an engine crash the lost queue is re-sent once and a notice lands", 
   assert.deepEqual(prompts, ["later please"]);
   const notices = service.snapshot().messages.flatMap((m) => m.blocks).filter((b) => b.kind === "notice");
   assert.ok(notices.some((b) => /recovered/.test(b.text)));
+});
+
+test("queue changes are reported to the persistence callback", async () => {
+  const seen = [];
+  const engine = fakeEngine();
+  const service = new ChatService({
+    engine,
+    session: new ChatSession({ now: () => 5 }),
+    onQueueChange: (queue) => seen.push(structuredClone(queue)),
+  });
+  service.receive({ type: "queue_update", steering: ["s"], followUp: ["f"] });
+  assert.deepEqual(seen.at(-1), { steering: ["s"], followUp: ["f"] });
+  await service.clearQueue();
+  assert.deepEqual(seen.at(-1), { steering: [], followUp: [] });
+  service.receive({ type: "queue_update", steering: [], followUp: ["f"] });
+  service.receive({ type: "user_message", text: "f" });
+  assert.deepEqual(seen.at(-1), { steering: [], followUp: [] });
+});
+
+test("restoreQueue re-sends a persisted queue after a server restart", async () => {
+  const { engine, service } = make();
+  await service.restoreQueue({ steering: ["s1"], followUp: ["f1", "f2"] });
+  assert.deepEqual(engine.calls, [
+    ["steer", "s1"],
+    ["prompt", "f1"],
+    ["prompt", "f2"],
+  ]);
+  // the fake delivers instantly, so the queue snapshot drains as each lands
+  assert.deepEqual(service.snapshot().queue, { steering: [], followUp: [] });
 });
 
 test("abort is forwarded to the engine", async () => {
