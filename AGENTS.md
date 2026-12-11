@@ -19,6 +19,11 @@
 - **Test first.** Every behavior gets a `node:test` suite under `test/`;
   `npm test` must stay green. The engine is tested against
   `test/fixtures/fake-pi.js`, never a real model.
+- **Hunt edge cases, always.** Before calling any slice done, deliberately
+  attack it: crashes mid-flight, restarts, missing processes, malformed
+  input, wrong-order calls, duplicates, empty/oversized data, dead networks.
+  Actively *want* to break it; a found bug is a failed-then-fixed test in the
+  same change, never a shrug. Happy-path-only testing is unfinished work.
 - **No secrets in the repo.** pi credentials live in `~/.pi/agent`; nginx auth in
   `/etc/nginx/pidesk-mini.htpasswd`.
 - `docs/specs/minimal-v1.md` is the v1 contract: change it in the same commit as
