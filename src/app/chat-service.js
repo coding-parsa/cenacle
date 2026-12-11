@@ -22,10 +22,20 @@ export class ChatService {
     this.compactionPromise = Promise.resolve();
     this.stats = null;
     this.statsPromise = Promise.resolve();
+    this.pendingSteers = [];
     this.off = engine.onEvent((event) => this.receive(event));
   }
 
   receive(event) {
+    // A user message enters the transcript only when pi delivers it
+    // (message_start). If we sent it as a steer, mark it as one.
+    if (event.type === "user_message") {
+      const at = this.pendingSteers.indexOf(event.text);
+      if (at >= 0) {
+        this.pendingSteers.splice(at, 1);
+        event = { ...event, kind: "steer" };
+      }
+    }
     this.session.apply(event);
     for (const listener of this.subscribers) {
       try {
@@ -101,7 +111,8 @@ export class ChatService {
   }
 
   async prompt(text) {
-    this.receive({ type: "user_message", text });
+    // Not added here: pi echoes the message when the run actually starts
+    // (message_start). A queued follow-up stays only in the queue panel.
     try {
       return await this.engine.prompt(text);
     } catch (err) {
@@ -112,10 +123,12 @@ export class ChatService {
 
   /** Correct the running turn: lands after the current tool batch, before the next model call. */
   async steer(text) {
-    this.receive({ type: "user_message", text, kind: "steer" });
+    this.pendingSteers.push(text);
     try {
       return await this.engine.steer(text);
     } catch (err) {
+      const at = this.pendingSteers.indexOf(text);
+      if (at >= 0) this.pendingSteers.splice(at, 1);
       this.receive({ type: "engine_error", message: err.message });
       throw new PromptRejected(err.message, { cause: err });
     }
@@ -124,6 +137,7 @@ export class ChatService {
   /** Drop everything queued; the removed texts come back so the UI can restore them. */
   async clearQueue() {
     const cleared = await this.engine.clearQueue();
+    this.pendingSteers = [];
     this.receive({ type: "queue_update", steering: [], followUp: [] });
     return cleared;
   }
@@ -132,6 +146,7 @@ export class ChatService {
   async newSession() {
     const result = await this.engine.newSession();
     if (result && result.cancelled) return { cancelled: true };
+    this.pendingSteers = [];
     this.receive({ type: "session_reset" });
     return { cancelled: false };
   }

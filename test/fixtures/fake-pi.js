@@ -53,10 +53,14 @@ function historyMessages() {
   ];
 }
 
-function runTurn() {
+function runTurn(messageText = "") {
   streaming = true;
   out({ type: "agent_start" });
   out({ type: "turn_start" });
+  out({
+    type: "message_start",
+    message: { role: "user", content: messageText, timestamp: 1 },
+  });
   runTimer = setTimeout(() => {
     runTimer = null;
     if (process.env.FAKE_ERROR === "1") {
@@ -100,6 +104,11 @@ function runTurn() {
     out({ type: "agent_end", messages: [], willRetry: false });
     out({ type: "agent_settled", aborted: false });
     streaming = false;
+    if (queued.followUp.length) {
+      const next = queued.followUp.shift();
+      queueUpdate();
+      runTurn(next);
+    }
     if (process.env.FAKE_CRASH === "1") process.exit(3);
   }, 20);
 }
@@ -195,7 +204,7 @@ function handle(cmd) {
       queueUpdate();
       return;
     }
-    runTurn();
+    runTurn(cmd.message);
   }
   if (cmd.type === "steer") {
     queued.steering.push(cmd.message);

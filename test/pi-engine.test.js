@@ -131,7 +131,7 @@ test("a prompt streams text, thinking and tool events as domain events", async (
   assert.deepEqual(result, { disposition: "started" });
   await settled;
   const types = events.map((event) => event.type);
-  for (const wanted of ["turn_started", "text_delta", "text_end", "tool_start", "tool_update", "tool_end", "turn_ended", "settled"]) {
+  for (const wanted of ["user_message", "turn_started", "text_delta", "text_end", "tool_start", "tool_update", "tool_end", "turn_ended", "settled"]) {
     assert.ok(types.includes(wanted), `missing ${wanted}`);
   }
   assert.equal(events.filter((e) => e.type === "text_delta").map((e) => e.text).join(""), "Hello\u2028world");

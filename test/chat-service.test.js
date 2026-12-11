@@ -52,7 +52,8 @@ function fakeEngine() {
     },
     async prompt(text) {
       calls.push(["prompt", text]);
-      return { disposition: "started" };
+      if (this.deliverPrompt !== false) this.emit({ type: "user_message", text });
+      return { disposition: this.deliverPrompt === false ? "queued" : "started" };
     },
     async newSession() {
       calls.push(["newSession"]);
@@ -60,6 +61,7 @@ function fakeEngine() {
     },
     async steer(text) {
       calls.push(["steer", text]);
+      this.emit({ type: "user_message", text });
       return { disposition: "queued" };
     },
     async clearQueue() {
@@ -112,7 +114,7 @@ test("engine events reach the session and every subscriber", async () => {
   assert.equal(service.snapshot().messages.at(-1).blocks[0].text, "hi");
 });
 
-test("a rejected prompt keeps the user message and marks the error", async () => {
+test("a rejected prompt never enters the transcript; the error is noticed", async () => {
   const { engine, service } = make();
   engine.prompt = async () => {
     throw new Error("pi refused: busy");
@@ -123,8 +125,22 @@ test("a rejected prompt keeps the user message and marks the error", async () =>
     return true;
   });
   const snap = service.snapshot();
-  assert.equal(snap.messages[0].role, "user");
+  assert.equal(snap.messages.some((m) => m.role === "user"), false);
   assert.equal(snap.status, "error");
+  assert.match(snap.messages.at(-1).blocks[0].text, /busy/);
+});
+
+test("a queued follow-up stays out of the transcript until pi delivers it", async () => {
+  const { engine, service } = make();
+  engine.deliverPrompt = false;
+  await service.prompt("later please");
+  assert.equal(service.snapshot().messages.length, 0);
+  service.receive({ type: "queue_update", steering: [], followUp: ["later please"] });
+  assert.deepEqual(service.snapshot().queue.followUp, ["later please"]);
+  assert.equal(service.snapshot().messages.length, 0);
+  engine.emit({ type: "user_message", text: "later please" });
+  assert.equal(service.snapshot().messages.length, 1);
+  assert.equal(service.snapshot().messages[0].blocks[0].text, "later please");
 });
 
 test("steer echoes a marked user message and forwards to the engine", async () => {

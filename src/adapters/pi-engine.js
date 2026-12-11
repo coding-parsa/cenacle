@@ -77,6 +77,11 @@ export function mapSessionEvent(record) {
     case "agent_start":
       events.push({ type: "engine_status", status: "working" }, { type: "turn_started" });
       break;
+    case "message_start":
+      if (record.message && record.message.role === "user") {
+        events.push({ type: "user_message", text: textOf(record.message.content) });
+      }
+      break;
     case "message_update": {
       const update = record.assistantMessageEvent || {};
       const index = update.contentIndex ?? 0;
