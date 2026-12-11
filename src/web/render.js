@@ -226,7 +226,10 @@ export function activityLabel(activity) {
 /** The exact models that ran on a card, in order, comma-separated; "" until one is recorded. */
 export function modelsLabel(models) {
   if (!Array.isArray(models)) return "";
-  return models.filter((m) => typeof m === "string" && m).join(", ");
+  return models
+    .map((m) => (typeof m === "string" ? m.trim() : ""))
+    .filter(Boolean)
+    .join(", ");
 }
 
 const ACTIVE_STATUSES = new Set(["queued", "running", "review"]);
@@ -236,6 +239,7 @@ export function partitionCards(rows = []) {
   const active = [];
   const history = [];
   for (const row of rows || []) {
+    if (!row || typeof row !== "object") continue; // junk rows never break the board
     (ACTIVE_STATUSES.has(row.status) ? active : history).push(row);
   }
   return { active, history };

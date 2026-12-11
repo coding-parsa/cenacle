@@ -215,6 +215,13 @@ test("an update racing a reset in the same process fails instead of resurrecting
   assert.deepEqual(reloaded.listCards(), []); // the racing save never lands
 });
 
+test("a create input cannot preset the model trail or activity summary", async () => {
+  const { store } = tempBoard();
+  const c = await store.createCard(card({ models: ["fake/model"], activity: { turns: 99 } }));
+  assert.deepEqual(c.models, []);
+  assert.equal(c.activity, null);
+});
+
 test("unknown card ids throw", async () => {
   const { store } = tempBoard();
   assert.throws(() => store.getCard("t404"), /not found/);

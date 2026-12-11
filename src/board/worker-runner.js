@@ -117,9 +117,8 @@ export class WorkerRunner {
       activityLog ||
       (board && board.file ? new ActivityLog({ dir: path.join(path.dirname(board.file), "worker-logs") }) : null);
     this.cardActivity = new Map(); // cardId -> {turns, tools, sessions, lastAt} (worker sessions)
-    this.activityWriteChains = new Map();
     this.cardModels = new Map(); // cardId -> ["provider/model", ...] in order of first use per stretch
-    this.modelsWriteChains = new Map();
+    this.cardWriteChains = new Map(); // per-card serialized activity+models writes
   }
 
   /** Full replayable transcript for one card: {cardId, turns, tools, sessions}. */
@@ -166,14 +165,23 @@ export class WorkerRunner {
     return counters;
   }
 
-  /** Persist the summary on the card, serialized per card so counts never regress. */
-  persistActivity(cardId) {
-    const snapshot = { ...this.countersFor(cardId) };
-    const previous = this.activityWriteChains.get(cardId) || Promise.resolve();
+  /**
+   * Persist activity + model trail together, serialized per card, with the
+   * snapshot taken at write time (not enqueue time). One chain for both
+   * fields: separate chains could interleave refresh/save cycles and a
+   * stale whole-card merge could silently regress the other field.
+   */
+  persistCardState(cardId) {
+    const previous = this.cardWriteChains.get(cardId) || Promise.resolve();
     const write = previous
-      .then(() => this.board.updateCard(cardId, { activity: snapshot }))
-      .catch(() => {}); // a lost summary write self-heals on the next event
-    this.activityWriteChains.set(cardId, write);
+      .then(() =>
+        this.board.updateCard(cardId, {
+          activity: { ...this.countersFor(cardId) },
+          models: [...this.modelsFor(cardId)],
+        }),
+      )
+      .catch(() => {}); // a lost write self-heals on the next event
+    this.cardWriteChains.set(cardId, write);
     return write;
   }
 
@@ -184,7 +192,7 @@ export class WorkerRunner {
     else if (event.type === "tool_start") counters.tools += 1;
     else return;
     counters.lastAt = Date.now();
-    this.persistActivity(cardId);
+    this.persistCardState(cardId);
   }
 
   noteSessionStart(cardId, role) {
@@ -192,7 +200,7 @@ export class WorkerRunner {
     const counters = this.countersFor(cardId);
     counters.sessions += 1;
     counters.lastAt = Date.now();
-    this.persistActivity(cardId);
+    this.persistCardState(cardId);
   }
 
   tryActivity(fn) {
@@ -206,9 +214,8 @@ export class WorkerRunner {
   /** Board reset hook (new chat): drop counters and archive the transcripts. */
   resetActivity() {
     this.cardActivity.clear();
-    this.activityWriteChains.clear();
     this.cardModels.clear();
-    this.modelsWriteChains.clear();
+    this.cardWriteChains.clear();
     this.tryActivity(() => this.activityLog?.reset());
   }
 
@@ -227,16 +234,7 @@ export class WorkerRunner {
     return models;
   }
 
-  /** Persist the model trail on the card, serialized per card like activity. */
-  persistModels(cardId) {
-    const snapshot = [...this.modelsFor(cardId)];
-    const previous = this.modelsWriteChains.get(cardId) || Promise.resolve();
-    const write = previous
-      .then(() => this.board.updateCard(cardId, { models: snapshot }))
-      .catch(() => {}); // a lost write self-heals on the next model change
-    this.modelsWriteChains.set(cardId, write);
-    return write;
-  }
+  /** (Model writes ride persistCardState's chain — see there.) */
 
   /**
    * Record the exact model that is about to run / just ran. Every agent
@@ -254,7 +252,7 @@ export class WorkerRunner {
     const models = this.modelsFor(cardId);
     if (models[models.length - 1] === label || models.length >= MAX_MODELS) return;
     models.push(label);
-    this.persistModels(cardId);
+    this.persistCardState(cardId);
   }
 
   trainFor(card, repoDir = this.repoDir) {
@@ -746,8 +744,7 @@ export class WorkerRunner {
       if (cardId && activitySeq != null) {
         this.tryActivity(() => this.activityLog.sessionEnd(cardId, activitySeq, { outcome, error: errorText }));
       }
-      if (cardId) await this.persistActivity(cardId);
-      if (cardId) await this.persistModels(cardId);
+      if (cardId) await this.persistCardState(cardId);
       if (timer) clearTimeout(timer);
       off();
       this.activeEngines.delete(engine);

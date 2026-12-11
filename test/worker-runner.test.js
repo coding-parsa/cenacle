@@ -924,6 +924,26 @@ test("models still land on the card when the activity log throws", async () => {
   assert.deepEqual(ctx.board.getCard(card.id).models, ["opencode-go/survivor"]);
 });
 
+test("rapid model switches interleaved with turns/tools land complete in both fields", async () => {
+  const ctx = fixture();
+  const card = await ctx.board.createCard({ title: "Interleaved", goal: "g", scope: ["b.txt"] });
+  const script = [];
+  for (let i = 0; i < 6; i += 1) {
+    script.push(
+      modelSel("p", `m${i}`),
+      { type: "tool_start", callId: `c${i}`, name: "bash", args: {} },
+      { type: "text_end", index: 0, text: `t${i}` },
+      { type: "turn_ended" },
+    );
+  }
+  const runner = runnerFor(ctx, { worker: { onPrompt: write("b.txt", "interleaved\n"), script } });
+  assert.equal((await runner.runCard(card.id)).status, "merged");
+  const done = ctx.board.getCard(card.id);
+  assert.deepEqual(done.models, ["p/m0", "p/m1", "p/m2", "p/m3", "p/m4", "p/m5"]);
+  assert.equal(done.activity.turns, 6);
+  assert.equal(done.activity.tools, 6);
+});
+
 test("running a non-queued card throws instead of double-running", async () => {
   const ctx = fixture();
   const card = await ctx.board.createCard({ title: "Once", goal: "g", scope: ["b.txt"] });

@@ -44,6 +44,20 @@ test("a session round-trips: prompt, turns, tools and text replay into messages"
   assert.equal(tool.status, "ok");
 });
 
+test("model_selected events are stored but replay-neutral (no phantom blocks or turns)", () => {
+  const { log } = tempLog();
+  const seq = log.sessionStart("t15", { role: "worker", name: "worker-t15", prompt: "p" });
+  log.recordEvent("t15", seq, { type: "model_selected", provider: "opencode-go", modelId: "m1" });
+  log.recordEvent("t15", seq, { type: "text_end", index: 0, text: "hello" });
+  log.recordEvent("t15", seq, { type: "model_selected", provider: "opencode-go", modelId: "m2" });
+  log.recordEvent("t15", seq, { type: "turn_ended" });
+  log.sessionEnd("t15", seq, { outcome: "settled" });
+  const read = log.read("t15");
+  assert.equal(read.turns, 1);
+  const blocks = read.sessions[0].messages.flatMap((m) => m.blocks);
+  assert.deepEqual(blocks.map((b) => b.kind), ["text"]);
+});
+
 test("worker totals exclude red-team/merger sessions, which still appear in the log", () => {
   const { log } = tempLog();
   const worker = log.sessionStart("t2", { role: "worker", name: "worker-t2", prompt: "p" });

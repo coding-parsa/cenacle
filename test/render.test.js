@@ -74,6 +74,7 @@ test("boardView lists the exact models that ran, comma-separated in order", () =
   assert.equal(boardView([{ ...base }])[0].modelsLabel, "");
   assert.equal(boardView([{ ...base, models: "not-an-array" }])[0].modelsLabel, "");
   assert.equal(boardView([{ ...base, models: ["ok/m1", 42, null, "", "ok/m2"] }])[0].modelsLabel, "ok/m1, ok/m2");
+  assert.equal(boardView([{ ...base, models: ["  ok/m1  ", "   ", "ok/m2"] }])[0].modelsLabel, "ok/m1, ok/m2");
 });
 
 test("partitionCards keeps queued/running/review visible and sends the rest to history", () => {
@@ -91,6 +92,9 @@ test("partitionCards keeps queued/running/review visible and sends the rest to h
   assert.deepEqual(history.map((r) => r.id), ["t1", "t3", "t5", "t7"]);
   assert.deepEqual(partitionCards([]), { active: [], history: [] });
   assert.deepEqual(partitionCards(undefined), { active: [], history: [] });
+  const junk = partitionCards([null, undefined, { id: "t8", status: "running" }, "trash"]);
+  assert.deepEqual(junk.active.map((r) => r.id), ["t8"]);
+  assert.deepEqual(junk.history, []);
 });
 
 test("mdHtml renders headings, emphasis, code, lists and safe links", () => {
