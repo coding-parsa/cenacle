@@ -100,6 +100,7 @@ export function createHttpServer({
   board = null,
   runner = null,
   bots = null,
+  onSessionReset = null,
   getBaseSha = async () => null,
 }) {
   const clients = new Set();
@@ -311,8 +312,13 @@ export function createHttpServer({
     }
     if (pathname === "/api/new-session") {
       if (req.method !== "POST") return methodNotAllowed(res, "POST");
+      const busyCard = board?.listCards().find((c) => c.status === "running" || c.status === "review");
+      if (busyCard) {
+        return sendJson(res, 409, { error: `card ${busyCard.id} is ${busyCard.status} — let it finish before starting a new chat` });
+      }
       try {
         const result = await service.newSession();
+        if (!result.cancelled && onSessionReset) await onSessionReset();
         return sendJson(res, 200, { ok: true, cancelled: !!result.cancelled });
       } catch (err) {
         return sendJson(res, 500, { error: err.message });

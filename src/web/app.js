@@ -185,6 +185,7 @@ newSessionBtn.addEventListener("click", async () => {
   if (!window.confirm("Start a new session? The current transcript stays in pi's session file.")) return;
   await fetch("/api/new-session", { method: "POST" }).catch(() => null);
   await loadOptions();
+  await loadBoard();
 });
 
 clearQueueBtn.addEventListener("click", async () => {

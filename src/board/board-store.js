@@ -159,6 +159,12 @@ export class BoardStore {
     return structuredClone(this.cards);
   }
 
+  async reset() {
+    if (!this.loaded) await this.load();
+    this.cards = [];
+    this.save();
+  }
+
   async setStatus(id, status, fields = {}) {
     if (!this.loaded) await this.load();
     const card = this.cards.find((c) => c.id === id);

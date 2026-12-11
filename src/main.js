@@ -175,6 +175,19 @@ const app = createHttpServer({
   board,
   runner: guardedRunner,
   getBaseSha,
+  onSessionReset: async () => {
+    // A new chat starts with a clean board; the old one is archived on disk,
+    // never deleted. Runner shares this store instance, so it sees the reset.
+    try {
+      const file = path.join(dataDir, "board.json");
+      if (fs.existsSync(file)) {
+        fs.copyFileSync(file, path.join(dataDir, `board-archive-${Date.now()}.json`));
+      }
+    } catch {
+      // archiving is best-effort; clearing still happens
+    }
+    await board.reset();
+  },
 });
 await app.start();
 console.log(`pidesk-mini listening on ${app.url} · cwd ${engine.opts.cwd} · data ${dataDir}`);

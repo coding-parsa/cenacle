@@ -296,6 +296,36 @@ test("bots endpoints create, list and message (POST must not 405)", async () => 
   await server.stop();
 });
 
+test("new-session clears the board unless a card is running", async () => {
+  const service = fakeService();
+  let news = 0;
+  service.newSession = async () => {
+    news += 1;
+    return { cancelled: false };
+  };
+  const cards = [{ id: "t1", status: "queued" }];
+  let resets = 0;
+  const fakeBoard = { listCards: () => structuredClone(cards) };
+  const { server, url } = await makeServer(service, {
+    board: fakeBoard,
+    onSessionReset: async () => {
+      resets += 1;
+      cards.length = 0;
+    },
+  });
+  const ok = await fetch(`${url}/api/new-session`, { method: "POST" });
+  assert.equal(ok.status, 200);
+  assert.equal(resets, 1);
+  assert.equal(cards.length, 0);
+
+  cards.push({ id: "t2", status: "running" });
+  const blocked = await fetch(`${url}/api/new-session`, { method: "POST" });
+  assert.equal(blocked.status, 409);
+  assert.equal(news, 1); // not called again
+  assert.equal(resets, 1);
+  await server.stop();
+});
+
 test("a bad body is 400 and an empty message is 400", async () => {
   const { server, url } = await makeServer();
   const bad = await fetch(`${url}/api/prompt`, { method: "POST", body: "{" });

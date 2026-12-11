@@ -151,6 +151,16 @@ test("a board path that is a directory fails as BoardError, not a raw fs error",
   await assert.rejects(() => store.load(), (err) => err instanceof BoardError);
 });
 
+test("reset clears all cards and persists the empty board", async () => {
+  const { store, file } = tempBoard();
+  await store.createCard(card());
+  await store.reset();
+  assert.deepEqual(store.listCards(), []);
+  const reloaded = new BoardStore({ file });
+  await reloaded.load();
+  assert.deepEqual(reloaded.listCards(), []);
+});
+
 test("unknown card ids throw", async () => {
   const { store } = tempBoard();
   assert.throws(() => store.getCard("t404"), /not found/);
