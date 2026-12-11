@@ -377,7 +377,14 @@ async function loadBoard() {
   const response = await fetch("/api/board").catch(() => null);
   if (!response || !response.ok) return;
   const data = await response.json().catch(() => null);
-  const rows = boardView(data && data.cards);
+  const filter = document.getElementById("board-filter")?.value || "";
+  const allCards = (data && data.cards) || [];
+  const visible = !filter
+    ? allCards
+    : filter === "__main"
+      ? allCards.filter((c) => !c.botId)
+      : allCards.filter((c) => c.botId === filter);
+  const rows = boardView(visible);
   boardList.replaceChildren();
   for (const card of rows) {
     const row = el("li", `card ${card.status}`);
@@ -420,17 +427,66 @@ async function loadBoard() {
   await loadBots();
 }
 
+let currentBotId = null;
+
+async function loadBotTranscript() {
+  if (!currentBotId) return;
+  const response = await fetch(`/api/bots/${encodeURIComponent(currentBotId)}`).catch(() => null);
+  if (!response || !response.ok) return;
+  const data = await response.json().catch(() => null);
+  const log = document.getElementById("bot-chat-log");
+  log.replaceChildren();
+  for (const message of (data && data.messages) || []) {
+    for (const block of message.blocks || []) {
+      if (block.kind === "text" && block.text) {
+        log.append(el("div", `director-msg ${message.role}`, block.text));
+      } else if (block.kind === "tool") {
+        log.append(el("div", "card-branch", `${block.name} · ${block.status}`));
+      }
+    }
+  }
+}
+
+document.getElementById("bot-chat-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!currentBotId) return;
+  const input = document.getElementById("bot-chat-input");
+  const message = input.value.trim();
+  if (!message) return;
+  input.value = "";
+  await fetch(`/api/bots/${encodeURIComponent(currentBotId)}/send`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ message }),
+  }).catch(() => null);
+  await loadBotTranscript();
+});
+
 async function loadBots() {
   const list = document.getElementById("bot-list");
   const response = await fetch("/api/bots").catch(() => null);
   if (!response || !response.ok) return;
   const data = await response.json().catch(() => null);
   list.replaceChildren();
+  const filterSelect = document.getElementById("board-filter");
+  const previous = filterSelect.value;
+  filterSelect.replaceChildren(new Option("all bots", ""), new Option("main repo", "__main"));
   for (const bot of (data && data.bots) || []) {
-    const row = el("li", "session-row");
+    filterSelect.append(new Option(bot.name, bot.id));
+  }
+  filterSelect.value = [...filterSelect.options].some((o) => o.value === previous) ? previous : "";
+  for (const bot of (data && data.bots) || []) {
+    const row = el("li", `session-row${bot.id === currentBotId ? " active" : ""}`);
     row.title = bot.path;
     row.append(el("span", "card-title", bot.name), el("span", null, ` — ${bot.path}`));
     if (bot.identity) row.append(el("div", "card-scope", bot.identity));
+    row.addEventListener("click", async () => {
+      currentBotId = bot.id;
+      document.getElementById("bot-chat").hidden = false;
+      document.getElementById("bot-chat-head").textContent = `${bot.name} — ${bot.path}`;
+      await loadBotTranscript();
+      await loadBots();
+    });
     list.append(row);
   }
   if (!list.children.length) list.append(el("li", "card-empty", "no bots yet — ask the director to add one"));
@@ -461,7 +517,11 @@ async function loadSessions() {
   if (!sessionList.children.length) sessionList.append(el("li", "card-empty", "no sessions"));
 }
 
+document.getElementById("board-filter").addEventListener("change", loadBoard);
 loadBoard();
-setInterval(loadBoard, 3000);
+setInterval(() => {
+  loadBoard();
+  if (currentBotId) loadBotTranscript();
+}, 3000);
 
 loadOptions();

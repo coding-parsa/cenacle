@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
 import { BotError } from "../bots/bot-store.js";
+import { ChatSession } from "../core/chat.js";
 
 const execFileP = promisify(execFile);
 
@@ -83,6 +84,17 @@ export class BotService {
     this.timeoutMs = timeoutMs;
     this.engines = new Map();
     this.sendChains = new Map();
+    this.transcripts = new Map();
+  }
+
+  transcript(idOrName) {
+    const bot = this.store.getBot(idOrName);
+    let session = this.transcripts.get(bot.id);
+    if (!session) {
+      session = new ChatSession();
+      this.transcripts.set(bot.id, session);
+    }
+    return session.snapshot();
   }
 
   assertAllowed(rawPath) {
@@ -154,6 +166,12 @@ export class BotService {
       tier: "standard",
     });
     this.engines.set(bot.id, engine);
+    let session = this.transcripts.get(bot.id);
+    if (!session) {
+      session = new ChatSession();
+      this.transcripts.set(bot.id, session);
+    }
+    engine.onEvent((event) => session.apply(event));
     return engine;
   }
 

@@ -55,8 +55,23 @@
         <ul id="board-list"></ul>
         <h2 class="sessions-heading">Sessions</h2>
         <ul id="session-list"></ul>
+        <div class="board-filter-row">
+          <label>show
+            <select id="board-filter" aria-label="filter cards by bot">
+              <option value="">all bots</option>
+            </select>
+          </label>
+        </div>
         <h2 class="sessions-heading">Bots</h2>
         <ul id="bot-list"></ul>
+        <div id="bot-chat" hidden>
+          <div id="bot-chat-head"></div>
+          <div id="bot-chat-log"></div>
+          <form id="bot-chat-form">
+            <input id="bot-chat-input" type="text" placeholder="message this bot…" autocomplete="off" />
+            <button type="submit">send</button>
+          </form>
+        </div>
       </aside>
     </div>
     <div id="queue-choice" class="scrim" hidden>

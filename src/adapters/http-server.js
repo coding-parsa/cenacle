@@ -214,6 +214,15 @@ export function createHttpServer({
         return sendJson(res, 400, { error: err.message });
       }
     }
+    const botHistoryMatch = pathname.match(/^\/api\/bots\/([^/]+)$/);
+    if (botHistoryMatch && req.method === "GET") {
+      if (!bots) return sendJson(res, 404, { error: "bots unavailable" });
+      try {
+        return sendJson(res, 200, bots.transcript(decodeURIComponent(botHistoryMatch[1])));
+      } catch (err) {
+        return sendJson(res, 404, { error: err.message });
+      }
+    }
     const botSendMatch = pathname.match(/^\/api\/bots\/([^/]+)\/send$/);
     if (botSendMatch) {
       if (req.method !== "POST") return methodNotAllowed(res, "POST");

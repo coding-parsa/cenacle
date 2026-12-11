@@ -12,6 +12,7 @@ import { ChatService } from "./app/chat-service.js";
 import { BoardStore } from "./board/board-store.js";
 import { WorkerRunner } from "./board/worker-runner.js";
 import { CardScheduler } from "./board/scheduler.js";
+import { BoardWatcher } from "./app/board-watcher.js";
 import { BotStore } from "./bots/bot-store.js";
 import { BotService } from "./app/bot-service.js";
 import { chainForTier } from "./app/tier-models.js";
@@ -137,6 +138,26 @@ const scheduler = new CardScheduler({
 const guardedRunner = {
   runCard: (id) => scheduler.enqueue(id),
 };
+
+// Resume queued cards after a restart, and wake the director whenever a
+// card reaches a terminal state (the director decides what happens next).
+const watcher = new BoardWatcher({ board });
+watcher.markInitial();
+for (const card of board.listCards()) {
+  if (card.status === "queued") scheduler.enqueue(card.id);
+}
+const boardWatchTimer = setInterval(() => {
+  if (service.snapshot().status === "working") return; // director is already reacting in-turn
+  const fresh = watcher.scan();
+  if (!fresh.length) return;
+  const lines = fresh.map((c) => `${c.id} "${c.title}" is now ${c.status}${c.failReason ? `: ${c.failReason}` : ""}`);
+  service
+    .prompt(
+      `[board update]\n${lines.join("\n")}\nDecide the next step: continue the plan, create a follow-up card, requeue, or report to the user. Do not retry a failed card more than once without new information.`,
+    )
+    .catch(() => {});
+}, 3000);
+boardWatchTimer.unref?.();
 const getBaseSha = async () => {
   try {
     return execFileSync("git", ["rev-parse", "HEAD"], { cwd: engine.opts.cwd, encoding: "utf8" }).trim();
@@ -208,6 +229,7 @@ async function shutdown(signal) {
   shuttingDown = true;
   console.log(`pidesk-mini stopping (${signal})`);
   await app.stop();
+  clearInterval(boardWatchTimer);
   await runner.stopAll().catch(() => {});
   await bots.stopAll().catch(() => {});
   await service.stop();

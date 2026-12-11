@@ -158,6 +158,16 @@ test("concurrent sends to one bot are serialized and replies do not cross", asyn
   assert.equal(r2, "re:two");
 });
 
+test("a bot's transcript accumulates what it said", async () => {
+  const root = tempRoot();
+  const { service } = makeService(root);
+  const bot = await service.addBot({ name: "a", path: path.join(root, "a") });
+  await service.send(bot.id, "hello");
+  const snap = service.transcript(bot.id);
+  const texts = snap.messages.flatMap((m) => m.blocks.map((b) => b.text));
+  assert.ok(texts.some((t) => t.includes("heard: hello")), `transcript texts: ${texts}`);
+});
+
 test("send to a bot whose folder was deleted fails immediately with a clear error", async () => {
   const root = tempRoot();
   const { service } = makeService(root);
