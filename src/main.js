@@ -152,7 +152,10 @@ for (const card of board.listCards()) {
   if (card.status === "queued") scheduler.enqueue(card.id);
 }
 const boardWatchTimer = setInterval(() => {
-  if (service.snapshot().status === "working") return; // director is already reacting in-turn
+  if (service.snapshot().status === "working") {
+    watcher.scan(); // consume silently: the director is reacting in-turn already
+    return;
+  }
   const fresh = watcher.scan();
   if (!fresh.length) return;
   for (const card of fresh) {
