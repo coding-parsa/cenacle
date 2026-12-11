@@ -23,8 +23,16 @@ const TRANSITIONS = {
   merged: [],
 };
 
-const scopesOverlap = (a, b) =>
-  a.some((x) => b.some((y) => x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`)));
+const scopesOverlap = (a, b) => {
+  const norm = (p) => String(p).replace(/\/+$/, "");
+  return a.some((x) =>
+    b.some((y) => {
+      const nx = norm(x);
+      const ny = norm(y);
+      return nx === ny || nx.startsWith(`${ny}/`) || ny.startsWith(`${nx}/`);
+    }),
+  );
+};
 
 export class BoardStore {
   constructor({ file, now = Date.now }) {

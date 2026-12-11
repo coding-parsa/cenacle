@@ -11,6 +11,7 @@ import { createHttpServer } from "./adapters/http-server.js";
 import { ChatService } from "./app/chat-service.js";
 import { BoardStore } from "./board/board-store.js";
 import { WorkerRunner } from "./board/worker-runner.js";
+import { CardScheduler } from "./board/scheduler.js";
 import { BotStore } from "./bots/bot-store.js";
 import { BotService } from "./app/bot-service.js";
 import { chainForTier } from "./app/tier-models.js";
@@ -107,7 +108,6 @@ if (swept.length) console.log(`board: swept orphaned running card(s) ${swept.joi
 const testCommand = env.PIDESK_MINI_TEST_COMMAND
   ? env.PIDESK_MINI_TEST_COMMAND.split(/\s+/).filter(Boolean)
   : null;
-let runnerBusy = false;
 const runner = new WorkerRunner({
   board,
   repoDir: engine.opts.cwd,
@@ -129,17 +129,13 @@ const runner = new WorkerRunner({
     return botStore.getBot(card.botId).path;
   },
 });
+const scheduler = new CardScheduler({
+  board,
+  runner,
+  maxParallel: Math.max(1, Number(env.PIDESK_MINI_PARALLEL || 3) || 3),
+});
 const guardedRunner = {
-  isBusy: () => runnerBusy,
-  async runCard(id) {
-    if (runnerBusy) throw new Error("another card is running");
-    runnerBusy = true;
-    try {
-      return await runner.runCard(id);
-    } finally {
-      runnerBusy = false;
-    }
-  },
+  runCard: (id) => scheduler.enqueue(id),
 };
 const getBaseSha = async () => {
   try {

@@ -244,7 +244,7 @@ test("running a missing card is 404 and a busy runner is 409", async () => {
   await fakeBoard.createCard({ title: "T" });
   fakeRunner.busy = true;
   const busy = await fetch(`${url}/api/board/cards/t1/run`, { method: "POST" });
-  assert.equal(busy.status, 409);
+  assert.equal(busy.status, 202); // scheduler queues instead of refusing
   await busy.text();
   cards[0].status = "merged";
   const done = await fetch(`${url}/api/board/cards/t1/run`, { method: "POST" });

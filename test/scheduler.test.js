@@ -1,0 +1,73 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { BoardStore } from "../src/board/board-store.js";
+import { CardScheduler } from "../src/board/scheduler.js";
+
+function tempBoard() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sched-"));
+  return new BoardStore({ file: path.join(dir, "board.json") });
+}
+
+const card = (over = {}) => ({ title: "T", goal: "G", scope: ["a.txt"], tier: "fast", ...over });
+
+function fakeRunner(board, { delayMs = 40 } = {}) {
+  const state = { concurrent: 0, max: 0, order: [] };
+  return {
+    state,
+    async runCard(id) {
+      state.concurrent += 1;
+      state.max = Math.max(state.max, state.concurrent);
+      state.order.push(id);
+      await board.setStatus(id, "running");
+      await new Promise((r) => setTimeout(r, delayMs));
+      await board.setStatus(id, "review");
+      await board.setStatus(id, "merged");
+      state.concurrent -= 1;
+      return { status: "merged" };
+    },
+  };
+}
+
+test("runs independent cards in parallel up to the cap", async () => {
+  const board = tempBoard();
+  const ids = [];
+  for (let i = 0; i < 4; i++) ids.push((await board.createCard(card({ title: `C${i}`, scope: [`f${i}.txt`] }))).id);
+  const runner = fakeRunner(board);
+  const scheduler = new CardScheduler({ board, runner, maxParallel: 2 });
+  await Promise.all(ids.map((id) => scheduler.enqueue(id)));
+  assert.equal(runner.state.max, 2);
+  assert.deepEqual(board.listCards().map((c) => c.status), ["merged", "merged", "merged", "merged"]);
+});
+
+test("deps gate execution through nextRunnable, not enqueue order", async () => {
+  const board = tempBoard();
+  const a = await board.createCard(card({ title: "A", scope: ["a.txt"] }));
+  const b = await board.createCard(card({ title: "B", scope: ["b.txt"], deps: [a.id] }));
+  const runner = fakeRunner(board, { delayMs: 10 });
+  const scheduler = new CardScheduler({ board, runner, maxParallel: 3 });
+  await Promise.all([scheduler.enqueue(b.id), scheduler.enqueue(a.id)]);
+  assert.deepEqual(runner.state.order, [a.id, b.id]);
+});
+
+test("enqueueing the same card twice returns one execution", async () => {
+  const board = tempBoard();
+  const a = await board.createCard(card());
+  const runner = fakeRunner(board, { delayMs: 20 });
+  const scheduler = new CardScheduler({ board, runner, maxParallel: 2 });
+  const [r1, r2] = await Promise.all([scheduler.enqueue(a.id), scheduler.enqueue(a.id)]);
+  assert.equal(r1, r2);
+  assert.deepEqual(runner.state.order, [a.id]);
+});
+
+test("overlapping scopes are serialized by nextRunnable", async () => {
+  const board = tempBoard();
+  const a = await board.createCard(card({ title: "A", scope: ["src/"] }));
+  const b = await board.createCard(card({ title: "B", scope: ["src/x.js"] }));
+  const runner = fakeRunner(board, { delayMs: 20 });
+  const scheduler = new CardScheduler({ board, runner, maxParallel: 3 });
+  await Promise.all([scheduler.enqueue(a.id), scheduler.enqueue(b.id)]);
+  assert.equal(runner.state.max, 1);
+});

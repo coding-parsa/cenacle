@@ -292,10 +292,7 @@ export function createHttpServer({
       if (card && card.status !== "queued") {
         return sendJson(res, 409, { error: `card ${id} is ${card.status}, not queued` });
       }
-      if (typeof runner.isBusy === "function" && runner.isBusy()) {
-        return sendJson(res, 409, { error: "another card is running" });
-      }
-      runner.runCard(id).catch(() => {}); // outcome lands on the board itself
+      runner.runCard(id).catch(() => {}); // scheduler queues it; outcome lands on the board
       return sendJson(res, 202, { started: id });
     }
     if (pathname === "/api/compaction-threshold") {
