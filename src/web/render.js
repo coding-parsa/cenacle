@@ -142,6 +142,21 @@ export function queueView(queue) {
   ];
 }
 
+/** Board cards as rows: runnable = queued (the runner refuses anything else). */
+export function boardView(cards = []) {
+  return (cards || []).map((card) => ({
+    id: card.id,
+    title: card.title,
+    type: card.type || "task",
+    tier: card.tier,
+    status: card.status,
+    scopeLabel: (card.scope || []).join(", "),
+    branch: card.branch || "",
+    failReason: card.failReason || "",
+    runnable: card.status === "queued",
+  }));
+}
+
 export function viewModel(snapshot, now = Date.now()) {
   const queue = snapshot.queue || {};
   return {

@@ -1,7 +1,7 @@
 // The UI is a projection: the server owns the conversation and pushes a
 // snapshot after every change. Nothing here decides what a message means.
 
-import { comboView, moveIndex, thinkingOptions, viewModel } from "./render.js";
+import { boardView, comboView, moveIndex, thinkingOptions, viewModel } from "./render.js";
 
 const log = document.getElementById("log");
 const input = document.getElementById("input");
@@ -23,6 +23,9 @@ const modelList = document.getElementById("model-list");
 const thinkingSelect = document.getElementById("thinking-select");
 const compactInput = document.getElementById("compact-threshold");
 const settingsPanel = document.getElementById("settings");
+const boardPanel = document.getElementById("board");
+const boardToggle = document.getElementById("board-toggle");
+const boardList = document.getElementById("board-list");
 const settingsToggle = document.getElementById("settings-toggle");
 
 let pinned = true;
@@ -359,5 +362,70 @@ modelInput.addEventListener("keydown", (event) => {
 thinkingSelect.addEventListener("change", async () => {
   if (!(await postJson("/api/thinking", { level: thinkingSelect.value }))) await loadOptions();
 });
+
+// ---- board -----------------------------------------------------------------
+async function loadBoard() {
+  const response = await fetch("/api/board").catch(() => null);
+  if (!response || !response.ok) return;
+  const data = await response.json().catch(() => null);
+  const rows = boardView(data && data.cards);
+  boardList.replaceChildren();
+  for (const card of rows) {
+    const row = el("li", `card ${card.status}`);
+    const head = el("div", "card-head");
+    head.append(
+      el("span", "card-id", card.id),
+      el("span", "card-title", card.title),
+      el("span", `chip tier-${card.tier}`, card.tier),
+      el("span", `chip status-${card.status}`, card.status),
+    );
+    row.append(head, el("div", "card-scope", card.scopeLabel));
+    if (card.branch) row.append(el("div", "card-branch", card.branch));
+    if (card.failReason) row.append(el("div", "card-fail", card.failReason));
+    if (card.runnable) {
+      const run = el("button", null, "run");
+      run.type = "button";
+      run.addEventListener("click", async () => {
+        run.disabled = true;
+        await fetch(`/api/board/cards/${card.id}/run`, { method: "POST" }).catch(() => null);
+        await loadBoard();
+      });
+      row.append(run);
+    }
+    boardList.append(row);
+  }
+  if (!rows.length) boardList.append(el("li", "card-empty", "no cards yet"));
+}
+
+boardToggle.addEventListener("click", async () => {
+  boardPanel.hidden = !boardPanel.hidden;
+  boardToggle.setAttribute("aria-expanded", String(!boardPanel.hidden));
+  if (!boardPanel.hidden) await loadBoard();
+});
+
+document.getElementById("board-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const title = document.getElementById("card-title").value.trim();
+  const goal = document.getElementById("card-goal").value.trim();
+  const scope = document
+    .getElementById("card-scope")
+    .value.split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const tier = document.getElementById("card-tier").value;
+  const response = await fetch("/api/board/cards", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ title, goal, scope, tier }),
+  }).catch(() => null);
+  if (response && response.ok) {
+    event.target.reset();
+    await loadBoard();
+  }
+});
+
+setInterval(() => {
+  if (!boardPanel.hidden) loadBoard();
+}, 3000);
 
 loadOptions();

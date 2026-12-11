@@ -181,6 +181,41 @@ button:hover { border-color: var(--accent); }
 .notice.warning { color: var(--warn); }
 .notice.error { color: var(--err); }
 
+.board {
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+  font-size: 12px;
+}
+.board[hidden] { display: none; }
+.board h2 { font-size: 13px; margin: 0 0 8px; letter-spacing: 0.05em; }
+#board-form { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+#board-form input, #board-form select {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 3px 6px;
+  font: inherit;
+  font-size: 12px;
+}
+#board-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+.card-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.card-id { color: var(--dim); }
+.card-title { font-weight: 600; }
+.chip { font-size: 11px; border: 1px solid var(--line); border-radius: 999px; padding: 0 7px; color: var(--dim); }
+.chip.status-running { color: var(--accent); border-color: var(--accent); }
+.chip.status-merged { color: var(--ok); border-color: var(--ok); }
+.chip.status-failed, .chip.status-blocked { color: var(--err); border-color: var(--err); }
+.card-scope, .card-branch { color: var(--dim); margin-top: 2px; }
+.card-fail { color: var(--err); margin-top: 2px; }
+.card-empty { color: var(--dim); }
+
 .queue {
   border-top: 1px solid var(--line);
   padding: 8px 0 0;

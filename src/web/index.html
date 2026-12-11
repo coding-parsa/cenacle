@@ -11,12 +11,28 @@
       <span id="conn" class="conn" title="server-sent events connection"></span>
       <h1>PiDesk Mini</h1>
       <span id="stats" class="stats"></span>
+      <button id="board-toggle" type="button" aria-expanded="false" aria-controls="board">board</button>
       <button id="settings-toggle" type="button" aria-expanded="false" aria-controls="settings">settings</button>
       <button id="new-session" type="button" title="Start a fresh session (the old one stays on disk)">new</button>
       <button id="clear-queue" type="button" hidden>clear queue</button>
       <button id="stop" type="button" hidden>stop</button>
     </header>
     <main id="log" aria-live="polite"></main>
+    <section id="board" class="board" hidden aria-label="task board">
+      <h2>Board</h2>
+      <form id="board-form">
+        <input id="card-title" type="text" placeholder="title" required />
+        <input id="card-goal" type="text" placeholder="goal" required />
+        <input id="card-scope" type="text" placeholder="scope (comma separated paths)" required />
+        <select id="card-tier" aria-label="tier">
+          <option value="fast">fast</option>
+          <option value="standard" selected>standard</option>
+          <option value="strong">strong</option>
+        </select>
+        <button type="submit">add card</button>
+      </form>
+      <ul id="board-list"></ul>
+    </section>
     <section id="queue" class="queue" hidden aria-label="queued messages">
       <div class="queue-head"><span>queued</span></div>
       <ul id="queue-list"></ul>

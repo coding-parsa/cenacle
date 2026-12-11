@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { blockView, comboView, filterModels, fmtElapsed, fmtTokens, messageView, modelChoices, moveIndex, queueView, statsView, statusView, thinkingOptions, toolSummary, viewModel } from "../src/web/render.js";
+import { blockView, boardView, comboView, filterModels, fmtElapsed, fmtTokens, messageView, modelChoices, moveIndex, queueView, statsView, statusView, thinkingOptions, toolSummary, viewModel } from "../src/web/render.js";
 
 test("fmtTokens compacts big counts", () => {
   assert.equal(fmtTokens(950), "950");
@@ -16,6 +16,19 @@ test("stats view labels context, percent and cost, and flags over-threshold", ()
   assert.equal(statsView(stats, 100000).over, true);
   assert.deepEqual(statsView(null, 100), { label: "", over: false });
   assert.equal(statsView({ contextTokens: null, contextWindow: 1000, percent: null, cost: 0 }, null).label, "—/1k · $0.00");
+});
+
+test("boardView projects cards with runnability and failure text", () => {
+  const view = boardView([
+    { id: "t1", title: "A", tier: "fast", status: "queued", scope: ["a.txt", "src/"], branch: null, failReason: null },
+    { id: "t2", title: "B", tier: "strong", status: "failed", scope: ["b.txt"], branch: "task/t2", failReason: "no commits", type: "task" },
+  ]);
+  assert.equal(view.length, 2);
+  assert.equal(view[0].runnable, true);
+  assert.equal(view[0].scopeLabel, "a.txt, src/");
+  assert.equal(view[1].runnable, false);
+  assert.equal(view[1].failReason, "no commits");
+  assert.deepEqual(boardView(undefined), []);
 });
 
 test("status view names the three states", () => {

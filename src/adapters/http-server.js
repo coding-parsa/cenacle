@@ -97,6 +97,9 @@ export function createHttpServer({
   port = 5190,
   bodyLimit = 1024 * 1024,
   keepAliveMs = 25_000,
+  board = null,
+  runner = null,
+  getBaseSha = async () => null,
 }) {
   const clients = new Set();
 
@@ -191,6 +194,36 @@ export function createHttpServer({
       } catch (err) {
         return sendJson(res, 500, { error: err.message });
       }
+    }
+    if (pathname === "/api/board") {
+      if (req.method !== "GET") return methodNotAllowed(res, "GET");
+      if (!board) return sendJson(res, 404, { error: "board unavailable" });
+      return sendJson(res, 200, { cards: board.listCards() });
+    }
+    if (pathname === "/api/board/cards") {
+      if (req.method !== "POST") return methodNotAllowed(res, "POST");
+      if (!board) return sendJson(res, 404, { error: "board unavailable" });
+      let body;
+      try {
+        body = await readJson(req, bodyLimit);
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.message });
+      }
+      try {
+        const baseSha = body.baseSha || (await getBaseSha());
+        const card = await board.createCard({ ...body, baseSha });
+        return sendJson(res, 201, { card });
+      } catch (err) {
+        return sendJson(res, 400, { error: err.message });
+      }
+    }
+    const runMatch = pathname.match(/^\/api\/board\/cards\/([^/]+)\/run$/);
+    if (runMatch) {
+      if (req.method !== "POST") return methodNotAllowed(res, "POST");
+      if (!runner) return sendJson(res, 404, { error: "runner unavailable" });
+      const id = decodeURIComponent(runMatch[1]);
+      runner.runCard(id).catch(() => {}); // outcome lands on the board itself
+      return sendJson(res, 202, { started: id });
     }
     if (pathname === "/api/compaction-threshold") {
       if (req.method !== "POST") return methodNotAllowed(res, "POST");

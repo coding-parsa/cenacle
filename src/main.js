@@ -9,6 +9,9 @@ import { fileURLToPath } from "node:url";
 import { PiEngine } from "./adapters/pi-engine.js";
 import { createHttpServer } from "./adapters/http-server.js";
 import { ChatService } from "./app/chat-service.js";
+import { BoardStore } from "./board/board-store.js";
+import { WorkerRunner } from "./board/worker-runner.js";
+import { execFileSync } from "node:child_process";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const env = process.env;
@@ -73,11 +76,57 @@ if (started) {
   }
 }
 
+// Board + worker runner: cards live in the data dir; workers/mergers get
+// their own pi children in per-card worktrees of the chat's working folder.
+const board = new BoardStore({ file: path.join(dataDir, "board.json") });
+await board.load().catch((err) => console.error(`board unavailable: ${err.message}`));
+const testCommand = env.PIDESK_MINI_TEST_COMMAND
+  ? env.PIDESK_MINI_TEST_COMMAND.split(/\s+/).filter(Boolean)
+  : null;
+let runnerBusy = false;
+const runner = new WorkerRunner({
+  board,
+  repoDir: engine.opts.cwd,
+  workRoot: path.join(dataDir, "worktrees"),
+  testCommand,
+  engineFactory: ({ name, cwd }) =>
+    new PiEngine({
+      name,
+      cwd,
+      sessionDir: path.join(dataDir, "worker-sessions", name),
+      bin: env.PI_BIN || "pi",
+      model: routerOn ? "router/auto" : env.PI_MODEL || "",
+      extension: routerOn ? path.join(here, "extensions", "auto-router.js") : null,
+      env: { HOME: env.HOME || os.homedir(), PI_ROUTER_CHAIN: routerChain },
+    }),
+});
+const guardedRunner = {
+  async runCard(id) {
+    if (runnerBusy) throw new Error("another card is running");
+    runnerBusy = true;
+    try {
+      return await runner.runCard(id);
+    } finally {
+      runnerBusy = false;
+    }
+  },
+};
+const getBaseSha = async () => {
+  try {
+    return execFileSync("git", ["rev-parse", "HEAD"], { cwd: engine.opts.cwd, encoding: "utf8" }).trim();
+  } catch {
+    return null;
+  }
+};
+
 const app = createHttpServer({
   service,
   webRoot: path.join(here, "web"),
   host: env.PIDESK_MINI_HOST || "127.0.0.1",
   port: Number(env.PIDESK_MINI_PORT || 5190),
+  board,
+  runner: guardedRunner,
+  getBaseSha,
 });
 await app.start();
 console.log(`pidesk-mini listening on ${app.url} · cwd ${engine.opts.cwd} · data ${dataDir}`);

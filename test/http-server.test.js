@@ -160,6 +160,50 @@ test("compaction threshold is settable and validated", async () => {
   await server.stop();
 });
 
+test("board endpoints list, create and run cards", async () => {
+  const cards = [];
+  const fakeBoard = {
+    listCards: () => structuredClone(cards),
+    async createCard(input) {
+      if (!input.title) throw new Error("card title is required");
+      const card = { id: `t${cards.length + 1}`, status: "queued", branch: null, failReason: null, type: "task", tier: "standard", scope: [], ...input };
+      cards.push(card);
+      return structuredClone(card);
+    },
+  };
+  const ran = [];
+  const fakeRunner = { async runCard(id) { ran.push(id); return { status: "merged" }; } };
+  const { server, url } = await makeServer(fakeService(), { board: fakeBoard, runner: fakeRunner, getBaseSha: () => "abc123" });
+  const json = { "content-type": "application/json" };
+
+  let res = await fetch(`${url}/api/board`);
+  assert.equal(res.status, 200);
+  assert.deepEqual((await res.json()).cards, []);
+
+  res = await fetch(`${url}/api/board/cards`, {
+    method: "POST",
+    headers: json,
+    body: JSON.stringify({ title: "T", goal: "G", scope: ["a.txt"] }),
+  });
+  assert.equal(res.status, 201);
+  const created = (await res.json()).card;
+  assert.equal(created.baseSha, "abc123");
+
+  res = await fetch(`${url}/api/board/cards`, {
+    method: "POST",
+    headers: json,
+    body: JSON.stringify({ title: "" }),
+  });
+  assert.equal(res.status, 400);
+  await res.text();
+
+  res = await fetch(`${url}/api/board/cards/${created.id}/run`, { method: "POST" });
+  assert.equal(res.status, 202);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(ran, [created.id]);
+  await server.stop();
+});
+
 test("a bad body is 400 and an empty message is 400", async () => {
   const { server, url } = await makeServer();
   const bad = await fetch(`${url}/api/prompt`, { method: "POST", body: "{" });
