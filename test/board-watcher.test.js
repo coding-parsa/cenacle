@@ -93,6 +93,17 @@ test("wakeMessage flattens titles and reasons onto single safe lines", () => {
   assert.ok(!msg.includes("\r"));
 });
 
+test("bookkeeping updates (wakeReports) do not re-trigger a wake for the same failure", async () => {
+  const { board, a } = await setup();
+  const watcher = new BoardWatcher({ board });
+  watcher.markInitial();
+  await board.setStatus(a.id, "running");
+  await board.setStatus(a.id, "failed", { failReason: "boom" });
+  assert.equal(watcher.scan().length, 1);
+  await board.updateCard(a.id, { wakeReports: 1 }); // main's own bookkeeping bumps updatedAt
+  assert.deepEqual(watcher.scan(), []);
+});
+
 test("a requeued-then-remerged card is reported again (new updatedAt)", async () => {
   const { board, a } = await setup();
   const watcher = new BoardWatcher({ board });

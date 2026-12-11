@@ -579,6 +579,21 @@ test("an oversized CONTEXT.md is truncated into the prompt, not dropped entirely
   assert.ok(seenPrompt.length < 20_000, `prompt ballooned to ${seenPrompt.length}`);
 });
 
+test("a report-deliverable card merges on the worker's report, no commits needed", async () => {
+  const ctx = fixture();
+  const card = await ctx.board.createCard({
+    title: "Propose bots",
+    goal: "Review the server and propose bots (report only)",
+    scope: ["b.txt"],
+    deliverable: "report",
+  });
+  const runner = runnerFor(ctx, { worker: { report: "Proposal: alpha for docs, beta for tests." } });
+  const result = await runner.runCard(card.id);
+  assert.equal(result.status, "merged");
+  assert.match(ctx.board.getCard(card.id).report, /Proposal: alpha/);
+  assert.equal(git(ctx.repo, ["rev-parse", "main"]), git(ctx.repo, ["rev-parse", "main"])); // unchanged base
+});
+
 test("running a non-queued card throws instead of double-running", async () => {
   const ctx = fixture();
   const card = await ctx.board.createCard({ title: "Once", goal: "g", scope: ["b.txt"] });

@@ -159,7 +159,7 @@ export class WorkerRunner {
    * reviewer agent. Blocking findings loop back to the worker under
    * decideReviewLoop's policy; advisory findings never block.
    */
-  async reviewLoop(card, worktree, repoDir = this.repoDir, contextText = "") {
+  async reviewLoop(card, worktree, repoDir = this.repoDir, contextText = "", reportText = "") {
     const train = this.trainFor(card, repoDir);
     let round = card.reviewRound || 0;
     let previousKeys = card.reviewKeys || [];
@@ -184,6 +184,7 @@ export class WorkerRunner {
             `You are a red-team reviewer for card ${card.id}: ${card.title}. Goal: ${card.goal}`,
             "Inspect the diff against the base branch (git diff) and the changed files. Hunt for bugs, security holes, and edge cases that break the acceptance criteria:",
             ...(card.acceptance?.length ? card.acceptance.map((a) => `- ${a}`) : ["- (no explicit acceptance criteria)"]),
+            ...(card.deliverable === "report" && reportText ? [`The worker's deliverable is this report:\n${reportText}`] : []),
             "You are READ-ONLY: do not edit any file. Reply with ONLY a JSON array of findings: [{\"key\":\"short-id\",\"severity\":\"blocking|advisory\",\"reproduced\":true|false,\"detail\":\"what and how to reproduce\"}]. Empty array if clean.",
           ].join("\n"),
         });
@@ -302,12 +303,13 @@ export class WorkerRunner {
         await git(worktree, ["commit", "-qm", `${id}: ${card.title}`]);
       }
       const ahead = Number(await git(worktree, ["rev-list", "--count", `${baseSha}..${branch}`]));
-      if (ahead === 0) {
+      const reportDeliverable = card.deliverable === "report" && ahead === 0;
+      if (ahead === 0 && !reportDeliverable) {
         await this.board.setStatus(id, "failed", { failReason: "worker produced no commits", report });
         return { status: "failed", reason: "no-commits" };
       }
 
-      const review = await this.reviewLoop(card, worktree, repoDir, contextText);
+      const review = await this.reviewLoop(card, worktree, repoDir, contextText, report);
       let totalUsage = sumUsage(workerStats, review.usage);
       if (totalUsage) await this.board.updateCard(id, { usage: totalUsage }).catch(() => {});
       if (!review.ok) {
@@ -320,6 +322,13 @@ export class WorkerRunner {
           report,
         });
         return { status: "blocked", reason: "red-team-escalated", findings: review.findings };
+      }
+      if (reportDeliverable) {
+        // The deliverable is the worker's report itself; nothing to merge.
+        await this.board.setStatus(id, "review", { report });
+        await this.board.setStatus(id, "merged", { report });
+        await git(repoDir, ["branch", "-D", branch]).catch(() => {});
+        return { status: "merged", via: "report" };
       }
 
       const merge = await this.trainFor(card, repoDir).attemptMerge({ branch, scope: card.scope, title: card.title });

@@ -152,7 +152,11 @@ export class BoardStore {
     const {
       title, goal, scope, deps = [], tier = "standard", type = "task", baseSha = null,
       acceptance = [], verifyCommand = null, botId = null, maxTokens = null, maxCost = null,
+      deliverable = "files",
     } = input;
+    if (!["files", "report"].includes(deliverable)) {
+      throw new BoardError(`unknown deliverable: ${deliverable} (expected files|report)`);
+    }
     for (const [field, value] of [["maxTokens", maxTokens], ["maxCost", maxCost]]) {
       if (value != null && (!Number.isFinite(value) || value < 0)) {
         throw new BoardError(`${field} must be a non-negative number`);
@@ -185,6 +189,7 @@ export class BoardStore {
       botId: botId ? String(botId) : null,
       maxTokens: maxTokens ?? null,
       maxCost: maxCost ?? null,
+      deliverable,
       publish: null,
       acceptance: Array.isArray(acceptance) ? acceptance.map((a) => String(a)) : [],
       verifyCommand: verifyCommand == null ? null : validateVerifyCommand(verifyCommand),

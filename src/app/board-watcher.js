@@ -6,9 +6,11 @@
 
 const TERMINAL = new Set(["merged", "failed", "blocked"]);
 
-// updatedAt alone collides when transitions land in the same millisecond;
-// the reason distinguishes a fresh failure from the one already reported.
-const keyOf = (card) => `${card.status}@${card.updatedAt}@${card.failReason || ""}`;
+// The key is status+reason only: bookkeeping writes (wakeReports) bump
+// updatedAt without changing the outcome, and must not re-trigger a wake.
+// A genuine re-failure after requeue is separated by the non-terminal
+// sighting clearing the memory in scan().
+const keyOf = (card) => `${card.status}@${card.failReason || ""}`;
 
 /** One flattened line per card: titles/reasons can never smuggle extra lines into the wake prompt. */
 export function wakeMessage(cards) {
