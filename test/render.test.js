@@ -27,6 +27,10 @@ test("a running tool says running, a finished one carries its duration", () => {
   assert.equal(failed.open, true);
 });
 
+test("a steer block renders as its own kind", () => {
+  assert.deepEqual(blockView({ kind: "steer", text: "turn left" }), { kind: "steer", text: "turn left" });
+});
+
 test("thinking is labelled by whether it is done", () => {
   assert.equal(blockView({ kind: "thinking", text: "x", done: false }).label, "thinking…");
   assert.equal(blockView({ kind: "thinking", text: "x", done: true }).label, "thinking");

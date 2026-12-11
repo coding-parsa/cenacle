@@ -51,6 +51,24 @@ export class ChatService {
     }
   }
 
+  /** Correct the running turn: lands after the current tool batch, before the next model call. */
+  async steer(text) {
+    this.receive({ type: "user_message", text, kind: "steer" });
+    try {
+      return await this.engine.steer(text);
+    } catch (err) {
+      this.receive({ type: "engine_error", message: err.message });
+      throw new PromptRejected(err.message, { cause: err });
+    }
+  }
+
+  /** Drop everything queued; the removed texts come back so the UI can restore them. */
+  async clearQueue() {
+    const cleared = await this.engine.clearQueue();
+    this.receive({ type: "queue_update", steering: [], followUp: [] });
+    return cleared;
+  }
+
   abort() {
     return this.engine.abort();
   }

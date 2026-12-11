@@ -141,6 +141,17 @@ test("a prompt streams text, thinking and tool events as domain events", async (
   await engine.stop();
 });
 
+test("steer and clear_queue round-trip through pi", async () => {
+  const { engine, log } = makeEngine();
+  await engine.start();
+  const result = await engine.steer("change direction");
+  assert.equal(result.disposition, "queued");
+  const cleared = await engine.clearQueue();
+  assert.deepEqual(cleared, { steering: ["change direction"], followUp: [] });
+  const cmds = readLog(log).filter((e) => e.cmd).map((e) => e.cmd.type);
+  assert.ok(cmds.includes("steer") && cmds.includes("clear_queue"));
+});
+
 test("a prompt while streaming is queued as followUp", async () => {
   const { engine, log } = makeEngine();
   await engine.start();

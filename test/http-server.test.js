@@ -10,6 +10,8 @@ function fakeService() {
   const subs = new Set();
   const service = {
     prompts: [],
+    steered: [],
+    clears: 0,
     aborts: 0,
     model: null,
     thinking: null,
@@ -29,6 +31,14 @@ function fakeService() {
     async prompt(text) {
       service.prompts.push(text);
       return { disposition: "started" };
+    },
+    async steer(text) {
+      service.steered.push(text);
+      return { disposition: "queued" };
+    },
+    async clearQueue() {
+      service.clears += 1;
+      return { steering: ["a"], followUp: [] };
     },
     async abort() {
       service.aborts += 1;
@@ -80,6 +90,28 @@ test("prompt and abort reach the service", async () => {
   const abort = await fetch(`${url}/api/abort`, { method: "POST" });
   assert.equal(abort.status, 200);
   assert.equal(service.aborts, 1);
+  await server.stop();
+});
+
+test("steer and clear-queue reach the service", async () => {
+  const { server, service, url } = await makeServer();
+  const steer = await fetch(`${url}/api/steer`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ message: "turn left" }),
+  });
+  assert.equal(steer.status, 200);
+  assert.deepEqual(service.steered, ["turn left"]);
+  const empty = await fetch(`${url}/api/steer`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ message: "  " }),
+  });
+  assert.equal(empty.status, 400);
+  const cleared = await fetch(`${url}/api/clear-queue`, { method: "POST" });
+  assert.equal(cleared.status, 200);
+  assert.deepEqual(await cleared.json(), { ok: true, cleared: { steering: ["a"], followUp: [] } });
+  assert.equal(service.clears, 1);
   await server.stop();
 });
 

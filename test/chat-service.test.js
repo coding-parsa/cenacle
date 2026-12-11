@@ -39,6 +39,14 @@ function fakeEngine() {
       calls.push(["prompt", text]);
       return { disposition: "started" };
     },
+    async steer(text) {
+      calls.push(["steer", text]);
+      return { disposition: "queued" };
+    },
+    async clearQueue() {
+      calls.push(["clearQueue"]);
+      return { steering: ["s"], followUp: ["f"] };
+    },
     async abort() {
       calls.push(["abort"]);
     },
@@ -98,6 +106,24 @@ test("a rejected prompt keeps the user message and marks the error", async () =>
   const snap = service.snapshot();
   assert.equal(snap.messages[0].role, "user");
   assert.equal(snap.status, "error");
+});
+
+test("steer echoes a marked user message and forwards to the engine", async () => {
+  const { engine, service } = make();
+  const result = await service.steer("change direction");
+  assert.deepEqual(result, { disposition: "queued" });
+  assert.deepEqual(engine.calls, [["steer", "change direction"]]);
+  const snap = service.snapshot();
+  assert.equal(snap.messages[0].blocks[0].kind, "steer");
+});
+
+test("clearQueue empties the snapshot queue and returns what was removed", async () => {
+  const { engine, service } = make();
+  service.receive({ type: "queue_update", steering: ["s"], followUp: ["f"] });
+  const cleared = await service.clearQueue();
+  assert.deepEqual(cleared, { steering: ["s"], followUp: ["f"] });
+  assert.deepEqual(service.snapshot().queue, { steering: [], followUp: [] });
+  assert.ok(engine.calls.some((c) => c[0] === "clearQueue"));
 });
 
 test("abort is forwarded to the engine", async () => {

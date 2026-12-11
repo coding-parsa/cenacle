@@ -18,6 +18,8 @@
  * @typedef {Object} AgentEngine
  * @property {() => Promise<EngineState>} start
  * @property {(text: string) => Promise<PromptResult>} prompt
+ * @property {(text: string) => Promise<PromptResult>} steer
+ * @property {() => Promise<{steering: string[], followUp: string[]}>} clearQueue
  * @property {() => Promise<void>} abort
  * @property {() => Promise<Array<object>>} history
  * @property {() => {model: object|null, thinkingLevel: string|null}} selectionSnapshot

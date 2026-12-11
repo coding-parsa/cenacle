@@ -59,6 +59,8 @@ stop(): Promise<void>
 | GET | `/api/state` | – | snapshot `{status,messages}` |
 | GET | `/api/events` | – | SSE: `snapshot` once, then domain events |
 | POST | `/api/prompt` | `{message}` | `{ok:true,disposition}` |
+| POST | `/api/steer` | `{message}` | `{ok:true,disposition}` |
+| POST | `/api/clear-queue` | – | `{ok:true,cleared:{steering,followUp}}` |
 | POST | `/api/abort` | – | `{ok:true}` |
 | GET | `/api/options` | – | `{models, levels, selection}` |
 | POST | `/api/model` | `{provider, modelId}` | `{ok:true, selection}` |

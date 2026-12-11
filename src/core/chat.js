@@ -34,15 +34,17 @@ export class ChatSession {
     return message;
   }
 
-  addUser(text) {
+  addUser(text, { kind = "text" } = {}) {
     const message = {
       id: this.nextId(),
       role: "user",
       at: this.now(),
-      blocks: [{ kind: "text", text: String(text), done: true }],
+      blocks: [{ kind, text: String(text), done: true }],
     };
     this.messages.push(message);
-    this.currentId = null;
+    // A steer rides beside the running turn; it must not close the assistant
+    // message the deltas are still landing in.
+    if (kind !== "steer") this.currentId = null;
     return message;
   }
 
@@ -91,7 +93,7 @@ export class ChatSession {
   apply(event) {
     switch (event.type) {
       case "user_message":
-        this.addUser(event.text);
+        this.addUser(event.text, { kind: event.kind === "steer" ? "steer" : "text" });
         return;
       case "turn_started":
         this.status = "working";

@@ -167,6 +167,31 @@ export function createHttpServer({
         return sendJson(res, err instanceof PromptRejected ? 409 : 500, { error: err.message });
       }
     }
+    if (pathname === "/api/steer") {
+      if (req.method !== "POST") return methodNotAllowed(res, "POST");
+      let body;
+      try {
+        body = await readJson(req, bodyLimit);
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.message });
+      }
+      const message = typeof body.message === "string" ? body.message.trim() : "";
+      if (!message) return sendJson(res, 400, { error: "message is required" });
+      try {
+        const result = await service.steer(message);
+        return sendJson(res, 200, { ok: true, disposition: result.disposition });
+      } catch (err) {
+        return sendJson(res, err instanceof PromptRejected ? 409 : 500, { error: err.message });
+      }
+    }
+    if (pathname === "/api/clear-queue") {
+      if (req.method !== "POST") return methodNotAllowed(res, "POST");
+      try {
+        return sendJson(res, 200, { ok: true, cleared: await service.clearQueue() });
+      } catch (err) {
+        return sendJson(res, 500, { error: err.message });
+      }
+    }
     if (pathname === "/api/abort") {
       if (req.method !== "POST") return methodNotAllowed(res, "POST");
       try {

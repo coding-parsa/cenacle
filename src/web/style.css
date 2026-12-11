@@ -72,6 +72,7 @@ button:hover { border-color: var(--accent); }
 
 .message { display: flex; flex-direction: column; gap: 6px; }
 .message.user { align-items: flex-end; }
+.message.user .text.steer { border-style: dashed; color: var(--warn); }
 .message.user .text {
   background: var(--panel);
   border: 1px solid var(--line);

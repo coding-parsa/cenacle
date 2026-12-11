@@ -8,6 +8,8 @@ const input = document.getElementById("input");
 const composer = document.getElementById("composer");
 const statusEl = document.getElementById("status");
 const stopBtn = document.getElementById("stop");
+const steerBtn = document.getElementById("steer");
+const clearQueueBtn = document.getElementById("clear-queue");
 const conn = document.getElementById("conn");
 const modelInput = document.getElementById("model-input");
 const modelList = document.getElementById("model-list");
@@ -24,6 +26,7 @@ function el(tag, className, text) {
 
 function paintBlock(block) {
   if (block.kind === "text") return el("div", "text", block.text);
+  if (block.kind === "steer") return el("div", "text steer", `↪ ${block.text}`);
   if (block.kind === "thinking") {
     const details = el("details", "thinking");
     details.append(el("summary", null, block.label), el("div", "thinking-body", block.text));
@@ -51,6 +54,8 @@ function paint(view) {
   statusEl.textContent = view.status.label + (view.queued ? ` · ${view.queued} queued` : "");
   statusEl.dataset.tone = view.status.tone;
   stopBtn.hidden = view.status.id !== "working";
+  steerBtn.hidden = view.status.id !== "working";
+  clearQueueBtn.hidden = !(view.queued > 0);
   log.replaceChildren();
   for (const message of view.messages) {
     const row = el("article", `message ${message.role}`);
@@ -79,12 +84,11 @@ const onState = (event) => paint(viewModel(JSON.parse(event.data)));
 source.addEventListener("snapshot", onState);
 source.addEventListener("state", onState);
 
-composer.addEventListener("submit", async (event) => {
-  event.preventDefault();
+async function sendMessage(mode) {
   const text = input.value.trim();
   if (!text) return;
   input.value = "";
-  const response = await fetch("/api/prompt", {
+  const response = await fetch(mode === "steer" ? "/api/steer" : "/api/prompt", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ message: text }),
@@ -92,16 +96,32 @@ composer.addEventListener("submit", async (event) => {
   if (!response || !response.ok) {
     input.value = text; // the server's own error notice arrives over SSE
   }
+}
+
+composer.addEventListener("submit", (event) => {
+  event.preventDefault();
+  sendMessage("prompt");
 });
 
 input.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
-    composer.requestSubmit();
+    sendMessage(event.ctrlKey || event.metaKey ? "steer" : "prompt");
   }
 });
 
+steerBtn.addEventListener("click", () => sendMessage("steer"));
+
 stopBtn.addEventListener("click", () => fetch("/api/abort", { method: "POST" }));
+
+clearQueueBtn.addEventListener("click", async () => {
+  const response = await fetch("/api/clear-queue", { method: "POST" }).catch(() => null);
+  if (!response || !response.ok) return;
+  const data = await response.json().catch(() => null);
+  const restored = [...((data && data.cleared && data.cleared.steering) || []), ...((data && data.cleared && data.cleared.followUp) || [])];
+  if (restored.length && !input.value.trim()) input.value = restored.join("\n");
+  input.focus();
+});
 
 // ---- model and thinking pickers -------------------------------------------
 // One field: typing searches, Enter or a click selects. The server owns the

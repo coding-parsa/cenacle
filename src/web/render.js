@@ -17,6 +17,7 @@ export function toolSummary(name, args = {}) {
 
 export function blockView(block) {
   if (block.kind === "text") return { kind: "text", text: block.text, done: !!block.done };
+  if (block.kind === "steer") return { kind: "steer", text: block.text };
   if (block.kind === "thinking") {
     return { kind: "thinking", text: block.text, label: block.done ? "thinking" : "thinking…" };
   }

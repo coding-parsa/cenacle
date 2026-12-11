@@ -18,6 +18,8 @@ let streaming = false;
 let runTimer = null;
 let model = { id: "fake-model", name: "Fake One", provider: "fake" };
 let thinkingLevel = "off";
+const queued = { steering: [], followUp: [] };
+const queueUpdate = () => out({ type: "queue_update", steering: [...queued.steering], followUp: [...queued.followUp] });
 
 function respond(cmd, data, success = true, error) {
   const record = { type: "response", id: cmd.id, command: cmd.type, success };
@@ -159,8 +161,24 @@ function handle(cmd) {
       return;
     }
     respond(cmd, { disposition: streaming ? "queued" : "started" });
-    if (streaming) return;
+    if (streaming) {
+      queued.followUp.push(cmd.message);
+      queueUpdate();
+      return;
+    }
     runTurn();
+  }
+  if (cmd.type === "steer") {
+    queued.steering.push(cmd.message);
+    respond(cmd, { disposition: "queued" });
+    queueUpdate();
+  }
+  if (cmd.type === "clear_queue") {
+    const cleared = { steering: [...queued.steering], followUp: [...queued.followUp] };
+    queued.steering.length = 0;
+    queued.followUp.length = 0;
+    respond(cmd, cleared);
+    queueUpdate();
   }
 }
 

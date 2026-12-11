@@ -121,6 +121,19 @@ test("a user_message event from history becomes a user message", () => {
   assert.equal(s.snapshot().messages[0].blocks[0].text, "from disk");
 });
 
+test("a steering message is marked and does not interrupt the current assistant message", () => {
+  const s = session();
+  s.apply({ type: "turn_started" });
+  s.apply({ type: "text_delta", index: 0, text: "working" });
+  s.apply({ type: "user_message", text: "change direction", kind: "steer" });
+  s.apply({ type: "text_delta", index: 0, text: " more" });
+  const snap = s.snapshot();
+  const user = snap.messages.find((m) => m.role === "user");
+  assert.equal(user.blocks[0].kind, "steer");
+  const assistant = snap.messages.find((m) => m.role === "assistant");
+  assert.equal(assistant.blocks[0].text, "working more");
+});
+
 test("ids are unique and stable across messages", () => {
   const s = session();
   s.addUser("a");

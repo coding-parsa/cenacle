@@ -459,6 +459,18 @@ export class PiEngine {
     return data;
   }
 
+  steer(text) {
+    return this.request("steer", { message: text });
+  }
+
+  async clearQueue() {
+    const data = await this.request("clear_queue");
+    return {
+      steering: (data && data.steering) || [],
+      followUp: (data && data.followUp) || [],
+    };
+  }
+
   abort() {
     return this.request("abort", {}, 120_000);
   }
