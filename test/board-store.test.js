@@ -106,6 +106,22 @@ test("sweepRunning blocks cards orphaned by a server restart", async () => {
   assert.equal(reloaded.getCard(b.id).status, "queued");
 });
 
+test("duplicate deps are deduped at creation", async () => {
+  const { store } = tempBoard();
+  const a = await store.createCard(card());
+  const b = await store.createCard(card({ deps: [a.id, a.id] }));
+  assert.deepEqual(b.deps, [a.id]);
+});
+
+test("absolute or parent-escaping scope paths are refused", async () => {
+  const { store } = tempBoard();
+  await assert.rejects(() => store.createCard(card({ scope: ["/etc/passwd"] })), /scope/);
+  await assert.rejects(() => store.createCard(card({ scope: ["../outside.txt"] })), /scope/);
+  await assert.rejects(() => store.createCard(card({ scope: ["a/../../b"] })), /scope/);
+  const ok = await store.createCard(card({ scope: ["src/", "a.txt"] }));
+  assert.equal(ok.status, "queued");
+});
+
 test("unknown card ids throw", async () => {
   const { store } = tempBoard();
   assert.throws(() => store.getCard("t404"), /not found/);

@@ -3,8 +3,8 @@
 // source of truth; this file only translates tool calls into HTTP calls.
 
 const baseUrl = process.env.PIDESK_MINI_HTTP || `http://127.0.0.1:${process.env.PIDESK_MINI_PORT || 5190}`;
-const POLL_MS = Number(process.env.PIDESK_MINI_DIRECTOR_POLL_MS || 2000);
-const RUN_TIMEOUT_MS = Number(process.env.PIDESK_MINI_DIRECTOR_TIMEOUT_MS || 15 * 60_000);
+const pollMs = () => Number(process.env.PIDESK_MINI_DIRECTOR_POLL_MS || 2000);
+const runTimeoutMs = () => Number(process.env.PIDESK_MINI_DIRECTOR_TIMEOUT_MS || 15 * 60_000);
 
 const result = (text) => ({ content: [{ type: "text", text }], details: {} });
 
@@ -82,12 +82,20 @@ export default function directorTools(pi) {
       if (started.status !== 202) {
         return result(`run refused (HTTP ${started.status}): ${started.body.error || ""}`);
       }
-      const deadline = Date.now() + RUN_TIMEOUT_MS;
+      const deadline = Date.now() + runTimeoutMs();
+      let consecutiveFailures = 0;
       while (Date.now() < deadline) {
         if (signal?.aborted) return result(`card ${params.id}: run aborted by user`);
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+        await new Promise((resolve) => setTimeout(resolve, pollMs()));
         const { status, body } = await call("/api/board");
-        if (status !== 200) continue;
+        if (status !== 200) {
+          consecutiveFailures += 1;
+          if (consecutiveFailures >= 5) {
+            return result(`card ${params.id}: board unavailable (${body.error || `HTTP ${status}`})`);
+          }
+          continue;
+        }
+        consecutiveFailures = 0;
         const card = (body.cards || []).find((c) => c.id === params.id);
         if (!card) return result(`card ${params.id} disappeared from the board`);
         if (["merged", "failed", "blocked"].includes(card.status)) {

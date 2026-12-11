@@ -72,6 +72,28 @@ test("a conflict merges nothing and escalates with the conflicted files", async 
   assert.equal(git(dir, ["status", "--porcelain"]), "");
 });
 
+test("a branch with no commits ahead merges nothing and says empty", async () => {
+  const dir = fixtureRepo();
+  git(dir, ["branch", "task/5-empty"]);
+  const base = git(dir, ["rev-parse", "main"]);
+  const train = new MergeTrain({ repoDir: dir });
+  const result = await train.attemptMerge({ branch: "task/5-empty", scope: ["a.txt"] });
+  assert.equal(result.status, "empty");
+  assert.equal(git(dir, ["rev-parse", "main"]), base);
+});
+
+test("a dirty main worktree refuses the merge instead of stranding files", async () => {
+  const dir = fixtureRepo();
+  branchWith(dir, "task/6-dirty", "b.txt", "changed\n");
+  fs.writeFileSync(path.join(dir, "a.txt"), "uncommitted edits\n");
+  const base = git(dir, ["rev-parse", "main"]);
+  const train = new MergeTrain({ repoDir: dir });
+  const result = await train.attemptMerge({ branch: "task/6-dirty", scope: ["b.txt"] });
+  assert.equal(result.status, "dirty-base");
+  assert.equal(git(dir, ["rev-parse", "main"]), base);
+  assert.equal(fs.readFileSync(path.join(dir, "a.txt"), "utf8"), "uncommitted edits\n");
+});
+
 test("clean merge but failing tests: base does not advance", async () => {
   const dir = fixtureRepo();
   branchWith(dir, "task/4-red", "b.txt", "broken\n");

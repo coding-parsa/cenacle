@@ -35,6 +35,17 @@ export class MergeTrain {
   }
 
   async attemptMerge({ branch, scope = [], title = "" }) {
+    const ahead = Number(await git(this.repoDir, ["rev-list", "--count", `${this.baseBranch}..${branch}`]));
+    if (ahead === 0) return { status: "empty", branch, changedFiles: [] };
+
+    // If the base is checked out here with uncommitted work, advancing the
+    // ref would strand those edits against a new HEAD. Refuse up front.
+    const current = await git(this.repoDir, ["branch", "--show-current"]).catch(() => "");
+    if (current === this.baseBranch) {
+      const dirty = await git(this.repoDir, ["status", "--porcelain"]);
+      if (dirty) return { status: "dirty-base", branch, changedFiles: [] };
+    }
+
     const changed = (await git(this.repoDir, ["diff", "--name-only", `${this.baseBranch}...${branch}`]))
       .split("\n")
       .filter(Boolean);

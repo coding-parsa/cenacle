@@ -82,6 +82,19 @@ test("a dead board API returns an error result instead of throwing", async () =>
   assert.match(textOf(ran), /ECONNREFUSED|unavailable/i);
 });
 
+test("run_card stops polling when the board API dies mid-run", async () => {
+  process.env.PIDESK_MINI_DIRECTOR_POLL_MS = "10";
+  let calls = 0;
+  const { tools } = setup(async (url) => {
+    calls += 1;
+    if (String(url).endsWith("/run")) return jsonResponse(202, { started: "t1" });
+    throw new Error("ECONNREFUSED");
+  });
+  const result = await tools.get("board_run_card").execute("c1", { id: "t1" });
+  assert.match(textOf(result), /unavailable|ECONNREFUSED/i);
+  assert.ok(calls < 20, `polled ${calls} times before giving up`);
+});
+
 test("a missing card is an error result, not a throw", async () => {
   const { tools } = setup(async () => jsonResponse(404, { error: "card not found: t9" }));
   const result = await tools.get("board_run_card").execute("c1", { id: "t9" });

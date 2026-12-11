@@ -14,6 +14,10 @@ import { WorkerRunner } from "./board/worker-runner.js";
 import { execFileSync } from "node:child_process";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const validPort = (raw) => {
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 1 && n <= 65535 ? n : 5190;
+};
 const env = process.env;
 const dataDir = env.PIDESK_MINI_DATA || path.join(os.homedir(), ".local", "share", "pidesk-mini");
 const sessionDir = path.join(dataDir, "sessions");
@@ -43,8 +47,8 @@ const engine = new PiEngine({
   env: {
     HOME: env.HOME || os.homedir(),
     PI_ROUTER_CHAIN: routerChain,
-    PIDESK_MINI_HTTP: `http://127.0.0.1:${env.PIDESK_MINI_PORT || 5190}`,
-    PIDESK_MINI_PORT: env.PIDESK_MINI_PORT || "5190",
+    PIDESK_MINI_HTTP: `http://127.0.0.1:${validPort(env.PIDESK_MINI_PORT)}`,
+    PIDESK_MINI_PORT: String(validPort(env.PIDESK_MINI_PORT)),
   },
 });
 
@@ -139,7 +143,7 @@ const app = createHttpServer({
   service,
   webRoot: path.join(here, "web"),
   host: env.PIDESK_MINI_HOST || "127.0.0.1",
-  port: Number(env.PIDESK_MINI_PORT || 5190),
+  port: validPort(env.PIDESK_MINI_PORT),
   board,
   runner: guardedRunner,
   getBaseSha,

@@ -104,6 +104,13 @@ export class BoardStore {
     if (!Array.isArray(scope) || !scope.length || scope.some((s) => !String(s).trim())) {
       throw new BoardError("card scope must be a non-empty list of paths");
     }
+    for (const entry of scope) {
+      const p = String(entry);
+      const parts = p.split("/").filter(Boolean);
+      if (p.startsWith("/") || parts.includes("..")) {
+        throw new BoardError(`card scope entries must be paths inside the repo: ${p}`);
+      }
+    }
     if (!TIERS.includes(tier)) throw new BoardError(`unknown tier: ${tier} (expected ${TIERS.join("/")})`);
     const byId = new Map(this.cards.map((c) => [c.id, c]));
     for (const dep of deps) {
@@ -115,7 +122,7 @@ export class BoardStore {
       title: String(title).trim(),
       goal: String(goal).trim(),
       scope: scope.map((s) => String(s).replace(/^\.\//, "")),
-      deps: [...deps],
+      deps: [...new Set(deps)],
       tier,
       status: "queued",
       branch: null,

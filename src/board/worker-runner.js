@@ -118,6 +118,14 @@ export class WorkerRunner {
         await this.board.setStatus(id, "failed", { failReason: reason, report });
         return { status: "failed", reason: "scope-violation" };
       }
+      if (merge.status === "empty") {
+        await this.board.setStatus(id, "failed", { failReason: "branch has no commits ahead of base", report });
+        return { status: "failed", reason: "empty" };
+      }
+      if (merge.status === "dirty-base") {
+        await this.escalate(card, "dirty-base", card.scope, "main worktree has uncommitted changes; commit or stash them before merging");
+        return { status: "blocked", reason: "dirty-base" };
+      }
       if (merge.status === "tests-failed") {
         await this.escalate(card, "tests-failed", card.scope, `merged head fails tests:\n${merge.testOutput}`);
         return { status: "blocked", reason: "tests-failed" };
