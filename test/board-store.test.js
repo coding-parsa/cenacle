@@ -1,0 +1,99 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { BoardStore, BoardError } from "../src/board/board-store.js";
+
+function tempBoard() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "board-"));
+  const file = path.join(dir, "board.json");
+  return { store: new BoardStore({ file }), file, dir };
+}
+
+const card = (over = {}) => ({
+  title: "Do thing",
+  goal: "thing done",
+  scope: ["src/a.js"],
+  deps: [],
+  tier: "standard",
+  ...over,
+});
+
+test("cards get monotonic ids that survive a reload", async () => {
+  const { store, file } = tempBoard();
+  const a = await store.createCard(card());
+  const b = await store.createCard(card({ title: "Second" }));
+  assert.equal(a.id, "t1");
+  assert.equal(b.id, "t2");
+  const reloaded = new BoardStore({ file });
+  await reloaded.load();
+  const c = await reloaded.createCard(card({ title: "Third" }));
+  assert.equal(c.id, "t3");
+});
+
+test("unknown deps and dependency cycles are refused", async () => {
+  const { store } = tempBoard();
+  await assert.rejects(() => store.createCard(card({ deps: ["t99"] })), /unknown dep/);
+  const a = await store.createCard(card());
+  const b = await store.createCard(card({ deps: [a.id] }));
+  await assert.rejects(() => store.createCard(card({ deps: ["t99"] })), /unknown dep/);
+  // a cycle cannot be formed through create (deps must already exist),
+  // but a hand-edited file with one must be rejected on load
+  const { store: s2, file } = tempBoard();
+  const x = await s2.createCard(card());
+  const y = await s2.createCard(card({ deps: [x.id] }));
+  const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+  raw.cards.find((c) => c.id === x.id).deps = [y.id];
+  fs.writeFileSync(file, JSON.stringify(raw));
+  await assert.rejects(() => s2.load(), /cycle/);
+});
+
+test("validation: title, goal, scope and tier are required and known", async () => {
+  const { store } = tempBoard();
+  await assert.rejects(() => store.createCard(card({ title: " " })), /title/);
+  await assert.rejects(() => store.createCard(card({ goal: "" })), /goal/);
+  await assert.rejects(() => store.createCard(card({ scope: [] })), /scope/);
+  await assert.rejects(() => store.createCard(card({ tier: "mega" })), /tier/);
+});
+
+test("illegal status transitions throw; the happy path works", async () => {
+  const { store } = tempBoard();
+  const c = await store.createCard(card());
+  await assert.rejects(() => store.setStatus(c.id, "merged"), /transition/);
+  await store.setStatus(c.id, "running");
+  await store.setStatus(c.id, "review");
+  await store.setStatus(c.id, "merged");
+  assert.equal(store.getCard(c.id).status, "merged");
+  await assert.rejects(() => store.setStatus(c.id, "running"), /transition/);
+});
+
+test("nextRunnable honors deps and scope overlap with running cards", async () => {
+  const { store } = tempBoard();
+  const a = await store.createCard(card({ scope: ["src/a.js"] }));
+  const b = await store.createCard(card({ title: "B", deps: [a.id], scope: ["src/b.js"] }));
+  const c = await store.createCard(card({ title: "C", scope: ["src/a.js"] }));
+  assert.deepEqual(store.nextRunnable().map((x) => x.id), [a.id, c.id]);
+  await store.setStatus(a.id, "running");
+  // b still waits on a; c overlaps a's running scope
+  assert.deepEqual(store.nextRunnable().map((x) => x.id), []);
+  await store.setStatus(a.id, "review");
+  await store.setStatus(a.id, "merged");
+  assert.deepEqual(store.nextRunnable().map((x) => x.id), [b.id, c.id]);
+});
+
+test("a corrupted board file fails loud instead of silently emptying", async () => {
+  const { store, file } = tempBoard();
+  fs.writeFileSync(file, "{not json");
+  await assert.rejects(() => store.load(), (err) => {
+    assert.ok(err instanceof BoardError);
+    assert.match(err.message, /corrupt|parse/i);
+    return true;
+  });
+});
+
+test("unknown card ids throw", async () => {
+  const { store } = tempBoard();
+  assert.throws(() => store.getCard("t404"), /not found/);
+  await assert.rejects(() => store.setStatus("t404", "running"), /not found/);
+});
