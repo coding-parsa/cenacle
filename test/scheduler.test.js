@@ -62,6 +62,23 @@ test("enqueueing the same card twice returns one execution", async () => {
   assert.deepEqual(runner.state.order, [a.id]);
 });
 
+test("a card whose dep failed settles as blocked instead of hanging", async () => {
+  const board = tempBoard();
+  const a = await board.createCard(card({ title: "A", scope: ["a.txt"] }));
+  const b = await board.createCard(card({ title: "B", scope: ["b.txt"], deps: [a.id] }));
+  const runner = {
+    async runCard(id) {
+      await board.setStatus(id, "running");
+      await board.setStatus(id, "failed", { failReason: "boom" });
+      return { status: "failed" };
+    },
+  };
+  const scheduler = new CardScheduler({ board, runner, maxParallel: 2 });
+  const [ra, rb] = await Promise.all([scheduler.enqueue(a.id), scheduler.enqueue(b.id)]);
+  assert.equal(ra.status, "failed");
+  assert.equal(rb.status, "blocked");
+});
+
 test("overlapping scopes are serialized by nextRunnable", async () => {
   const board = tempBoard();
   const a = await board.createCard(card({ title: "A", scope: ["src/"] }));

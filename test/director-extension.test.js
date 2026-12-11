@@ -28,7 +28,7 @@ const textOf = (result) => result.content[0].text;
 
 test("board tools are registered with the expected names", () => {
   const { tools } = setup(async () => jsonResponse(200, {}));
-  for (const name of ["board_list_cards", "board_create_card", "board_run_card", "bot_add", "bot_list", "bot_send"]) {
+  for (const name of ["board_list_cards", "board_create_card", "board_run_card", "board_run_many", "bot_add", "bot_list", "bot_send"]) {
     assert.ok(tools.has(name), `missing tool ${name}`);
   }
 });
@@ -93,6 +93,37 @@ test("run_card stops polling when the board API dies mid-run", async () => {
   const result = await tools.get("board_run_card").execute("c1", { id: "t1" });
   assert.match(textOf(result), /unavailable|ECONNREFUSED/i);
   assert.ok(calls < 20, `polled ${calls} times before giving up`);
+});
+
+test("run_many starts all cards and waits for every terminal status", async () => {
+  const started = [];
+  let polls = 0;
+  const { tools } = setup(async (url, init) => {
+    const u = String(url);
+    if (u.endsWith("/run")) {
+      started.push(u.match(/cards\/([^/]+)\/run/)[1]);
+      return jsonResponse(202, {});
+    }
+    polls += 1;
+    const status = polls < 2 ? "running" : "merged";
+    return jsonResponse(200, {
+      cards: [
+        { id: "t1", title: "One", tier: "fast", status, scope: [] },
+        { id: "t2", title: "Two", tier: "fast", status, scope: [] },
+      ],
+    });
+  });
+  process.env.PIDESK_MINI_DIRECTOR_POLL_MS = "5";
+  const result = await tools.get("board_run_many").execute("c1", { ids: ["t1", "t2"] });
+  assert.deepEqual(started.sort(), ["t1", "t2"]);
+  assert.match(textOf(result), /t1.*merged/);
+  assert.match(textOf(result), /t2.*merged/);
+});
+
+test("run_many with no ids answers immediately instead of polling", async () => {
+  const { tools } = setup(async () => jsonResponse(200, { cards: [] }));
+  const result = await tools.get("board_run_many").execute("c1", { ids: [] });
+  assert.match(textOf(result), /no card ids/i);
 });
 
 test("a missing card is an error result, not a throw", async () => {

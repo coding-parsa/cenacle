@@ -224,6 +224,7 @@ export function boardView(cards = []) {
     branch: card.branch || "",
     botId: card.botId || "",
     failReason: card.failReason || "",
+    usageLabel: card.usage ? `${fmtTokens(card.usage.total)} tok · $${Number(card.usage.cost || 0).toFixed(2)}` : "",
     runnable: card.status === "queued",
     requeueable: card.status === "blocked" || card.status === "failed",
   }));

@@ -112,7 +112,7 @@ export class WorkerRunner {
       if (this.redTeam) {
         const beforeSha = await git(worktree, ["rev-parse", "HEAD"]).catch(() => "");
         const beforeStatus = await git(worktree, ["status", "--porcelain"]).catch(() => "");
-        const report = await this.runAgentSession({
+        const { report } = await this.runAgentSession({
           name: `redteam-${card.id}`,
           cwd: worktree,
           tier: card.tier,
@@ -219,12 +219,13 @@ export class WorkerRunner {
           await git(repoDir, ["worktree", "add", worktree, branch]);
         }
       }
-      const report = await this.runAgentSession({
+      const { report, stats: workerStats } = await this.runAgentSession({
         name: `worker-${id}`,
         cwd: worktree,
         tier: card.tier,
         prompt: this.workerPrompt(card),
       });
+      if (workerStats) await this.board.updateCard(id, { usage: workerStats }).catch(() => {});
 
       const dirty = await git(worktree, ["status", "--porcelain"]);
       if (dirty) {
@@ -373,7 +374,7 @@ export class WorkerRunner {
     return escalation;
   }
 
-  /** Run one engine session to settled; returns its last text, capped. */
+  /** Run one engine session to settled; returns {report, stats}. */
   async runAgentSession({ name, cwd, tier, prompt }) {
     const engine = this.engineFactory({ name, cwd, tier });
     let report = "";
@@ -393,7 +394,22 @@ export class WorkerRunner {
       });
       await engine.prompt(prompt);
       await Promise.race([settled, timedOut]);
-      return report.slice(0, 4000);
+      let stats = null;
+      if (typeof engine.sessionStats === "function") {
+        try {
+          const raw = await engine.sessionStats();
+          const tokens = (raw && raw.tokens) || {};
+          stats = {
+            input: tokens.input || 0,
+            output: tokens.output || 0,
+            total: tokens.total || 0,
+            cost: raw && raw.cost != null ? raw.cost : 0,
+          };
+        } catch {
+          stats = null;
+        }
+      }
+      return { report: report.slice(0, 4000), stats };
     } finally {
       if (timer) clearTimeout(timer);
       off();

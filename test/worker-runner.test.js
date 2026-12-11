@@ -48,6 +48,9 @@ class FakeEngine {
     if (!this.behavior.neverSettle) this.emit({ type: "settled", aborted: false });
     return { disposition: "started" };
   }
+  async sessionStats() {
+    return this.behavior.usage || { tokens: { input: 0, output: 0, total: 0 }, cost: 0 };
+  }
   async stop() {
     this.stopped = true;
   }
@@ -430,6 +433,20 @@ test("a card bound to a bot executes in that bot's repo, not the main one", asyn
   assert.equal(result.status, "merged");
   assert.equal(fs.readFileSync(path.join(other, "made.txt"), "utf8"), "made in other\n");
   assert.equal(fs.existsSync(path.join(ctx.repo, "made.txt")), false);
+});
+
+test("worker token usage is recorded on the card", async () => {
+  const ctx = fixture();
+  const card = await ctx.board.createCard({ title: "Metered", goal: "g", scope: ["b.txt"] });
+  const runner = runnerFor(ctx, {
+    worker: {
+      onPrompt: write("b.txt", "metered\n"),
+      usage: { tokens: { input: 1200, output: 300, total: 1500 }, cost: 0.42 },
+    },
+  });
+  const result = await runner.runCard(card.id);
+  assert.equal(result.status, "merged");
+  assert.deepEqual(ctx.board.getCard(card.id).usage, { input: 1200, output: 300, total: 1500, cost: 0.42 });
 });
 
 test("running a non-queued card throws instead of double-running", async () => {

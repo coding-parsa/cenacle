@@ -236,6 +236,8 @@ button:hover { border-color: var(--accent); }
 .chip.status-failed, .chip.status-blocked { color: var(--err); border-color: var(--err); }
 .card-scope, .card-branch { color: var(--dim); margin-top: 2px; }
 .card-fail { color: var(--err); margin-top: 2px; }
+.card-usage { color: var(--dim); margin-top: 2px; }
+#bot-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .card-empty { color: var(--dim); }
 .sessions-heading { margin-top: 16px; }
 #session-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }

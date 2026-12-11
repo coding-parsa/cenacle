@@ -128,6 +128,50 @@ export default function directorTools(pi) {
   });
 
   pi.registerTool({
+    name: "board_run_many",
+    label: "Run board cards in parallel",
+    description:
+      "Start several independent cards at once (the scheduler runs them in parallel-dialogue worktrees) and wait until every one reaches a terminal status. Prefer this over board_run_card when cards do not depend on each other.",
+    parameters: {
+      type: "object",
+      properties: { ids: { type: "array", items: { type: "string" } } },
+      required: ["ids"],
+      additionalProperties: false,
+    },
+    async execute(_toolCallId, params, signal) {
+      const ids = params.ids || [];
+      if (!ids.length) return result("no card ids given");
+      const lines = [];
+      for (const id of ids) {
+        const started = await call(`/api/board/cards/${encodeURIComponent(id)}/run`, { method: "POST" });
+        if (started.status !== 202) lines.push(`${id}: refused (HTTP ${started.status}): ${started.body.error || ""}`);
+      }
+      const wanted = new Set(ids);
+      const deadline = Date.now() + runTimeoutMs();
+      let failures = 0;
+      const terminal = new Map();
+      while (Date.now() < deadline) {
+        if (signal?.aborted) return result([...lines, ...terminal.values()].join("\n") || "aborted");
+        await new Promise((resolve) => setTimeout(resolve, pollMs()));
+        const { status, body } = await call("/api/board");
+        if (status !== 200) {
+          failures += 1;
+          if (failures >= 5) return result([...lines, ...terminal.values(), `board unavailable: ${body.error || status}`].join("\n"));
+          continue;
+        }
+        failures = 0;
+        for (const card of body.cards || []) {
+          if (wanted.has(card.id) && ["merged", "failed", "blocked"].includes(card.status)) {
+            terminal.set(card.id, summarize(card));
+          }
+        }
+        if (terminal.size === wanted.size) break;
+      }
+      return result([...lines, ...terminal.values()].join("\n") || "no results (timeout)");
+    },
+  });
+
+  pi.registerTool({
     name: "bot_add",
     label: "Add a bot",
     description:

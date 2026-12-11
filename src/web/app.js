@@ -392,6 +392,7 @@ async function loadBoard() {
     if (card.branch) row.append(el("div", "card-branch", card.branch));
     if (card.botId) row.append(el("div", "card-branch", `bot: ${card.botId}`));
     if (card.failReason) row.append(el("div", "card-fail", card.failReason));
+    if (card.usageLabel) row.append(el("div", "card-usage", card.usageLabel));
     if (card.runnable) {
       const run = el("button", null, "run");
       run.type = "button";
@@ -416,6 +417,23 @@ async function loadBoard() {
   }
   if (!rows.length) boardList.append(el("li", "card-empty", "no cards yet"));
   await loadSessions();
+  await loadBots();
+}
+
+async function loadBots() {
+  const list = document.getElementById("bot-list");
+  const response = await fetch("/api/bots").catch(() => null);
+  if (!response || !response.ok) return;
+  const data = await response.json().catch(() => null);
+  list.replaceChildren();
+  for (const bot of (data && data.bots) || []) {
+    const row = el("li", "session-row");
+    row.title = bot.path;
+    row.append(el("span", "card-title", bot.name), el("span", null, ` — ${bot.path}`));
+    if (bot.identity) row.append(el("div", "card-scope", bot.identity));
+    list.append(row);
+  }
+  if (!list.children.length) list.append(el("li", "card-empty", "no bots yet — ask the director to add one"));
 }
 
 async function loadSessions() {

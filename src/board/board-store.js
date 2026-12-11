@@ -143,6 +143,7 @@ export class BoardStore {
       baseSha,
       worktree: null,
       report: null,
+      usage: null,
       failReason: null,
       createdAt: this.now(),
       updatedAt: this.now(),

@@ -30,6 +30,11 @@ test("boardView projects cards with runnability and failure text", () => {
   assert.equal(view[1].requeueable, true);
   assert.equal(view[0].requeueable, false);
   assert.equal(view[1].failReason, "no commits");
+  const metered = boardView([
+    { id: "t9", title: "M", tier: "fast", status: "merged", scope: [], usage: { total: 1500, cost: 0.42 } },
+  ]);
+  assert.equal(metered[0].usageLabel, "1.5M tok · $0.42".replace("1.5M", "2k"));
+  assert.equal(view[0].usageLabel, "");
   assert.deepEqual(boardView(undefined), []);
 });
 

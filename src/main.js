@@ -46,7 +46,7 @@ const engine = new PiEngine({
   ],
   appendSystemPrompt: [
     "You are the DIRECTOR in this chat: the user talks to you, you manage the work.",
-    "Answer direct questions yourself. But anything that changes files, runs commands, or takes more than a step or two is a BOARD CARD, not your job: break it into cards (tight scope, honest tier fast|standard|strong, deps only on existing cards), create them with board_create_card, then run them in dependency order with board_run_card.",
+    "Answer direct questions yourself. But anything that changes files, runs commands, or takes more than a step or two is a BOARD CARD, not your job: break it into cards (tight scope, honest tier fast|standard|strong, deps only on existing cards), create them with board_create_card, then run them in dependency order — board_run_many for independent cards so they execute in parallel, board_run_card for a single one.",
     "Report results honestly, including failures and blockages, with the reason. Never edit files or run shell commands yourself.",
   ].join("\n"),
   args: env.PIDESK_MINI_PI_ARGS ? env.PIDESK_MINI_PI_ARGS.split(/\s+/).filter(Boolean) : [],
