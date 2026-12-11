@@ -100,6 +100,7 @@ export function createHttpServer({
   board = null,
   runner = null,
   bots = null,
+  onPublishCard = null,
   onSessionReset = null,
   getBaseSha = async () => null,
 }) {
@@ -314,6 +315,27 @@ export function createHttpServer({
       } catch (err) {
         return sendJson(res, 400, { error: err.message });
       }
+    }
+    const publishMatch = pathname.match(/^\/api\/board\/cards\/([^/]+)\/publish$/);
+    if (publishMatch) {
+      if (req.method !== "POST") return methodNotAllowed(res, "POST");
+      if (!board || !onPublishCard) return sendJson(res, 404, { error: "publish unavailable" });
+      let id;
+      try {
+        id = decodeURIComponent(publishMatch[1]);
+      } catch {
+        return sendJson(res, 400, { error: "malformed card id" });
+      }
+      const card = board.listCards().find((c) => c.id === id);
+      if (!card) return sendJson(res, 404, { error: `card not found: ${id}` });
+      let body = {};
+      try {
+        body = await readJson(req, bodyLimit);
+      } catch {
+        body = {};
+      }
+      const result = await onPublishCard(card, body);
+      return sendJson(res, result.ok ? 200 : 400, { ok: result.ok, result });
     }
     const runMatch = pathname.match(/^\/api\/board\/cards\/([^/]+)\/run$/);
     if (runMatch) {

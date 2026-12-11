@@ -467,6 +467,49 @@ test("stopAll stops in-flight worker engines (server shutdown)", async () => {
   assert.equal(result.status, "failed");
 });
 
+test("merged cards publish to the remote when publish mode is set", async () => {
+  const ctx = fixture();
+  const bare = path.join(ctx.dir, "remote.git");
+  execFileSync("git", ["init", "-q", "--bare", bare]);
+  git(ctx.repo, ["remote", "add", "origin", bare]);
+  const card = await ctx.board.createCard({ title: "Pub", goal: "g", scope: ["b.txt"] });
+  const runner = runnerFor(ctx, { worker: { onPrompt: write("b.txt", "pub\n") } });
+  runner.publishMode = "push-main";
+  const result = await runner.runCard(card.id);
+  assert.equal(result.status, "merged");
+  assert.equal(git(bare, ["rev-parse", "main"]), git(ctx.repo, ["rev-parse", "main"]));
+  assert.equal(ctx.board.getCard(card.id).publish.ok, true);
+});
+
+test("a worker exceeding the card token budget is aborted and failed", async () => {
+  const ctx = fixture();
+  const card = await ctx.board.createCard({ title: "Pricey", goal: "g", scope: ["b.txt"], maxTokens: 10 });
+  let aborted = false;
+  const runner = runnerFor(ctx, {});
+  runner.budgetPollMs = 10;
+  runner.engineFactory = (opts) =>
+    new FakeEngine({
+      behavior: {
+        neverSettle: true,
+        usage: { tokens: { input: 5000, output: 5000, total: 10000 }, cost: 1 },
+        onPrompt: async () => {},
+      },
+      cwd: opts.cwd,
+    });
+  const inner = runner.engineFactory;
+  runner.engineFactory = (opts) => {
+    const e = inner(opts);
+    e.abort = async () => {
+      aborted = true;
+    };
+    return e;
+  };
+  const result = await runner.runCard(card.id);
+  assert.equal(result.status, "failed");
+  assert.match(ctx.board.getCard(card.id).failReason, /budget/);
+  assert.equal(aborted, true);
+});
+
 test("running a non-queued card throws instead of double-running", async () => {
   const ctx = fixture();
   const card = await ctx.board.createCard({ title: "Once", goal: "g", scope: ["b.txt"] });

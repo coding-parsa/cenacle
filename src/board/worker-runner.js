@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { MergeTrain } from "../merge/merge-train.js";
 import { decideReviewLoop } from "./review-loop.js";
+import { publishCard } from "./publish.js";
 
 const execFileP = promisify(execFile);
 
@@ -46,6 +47,7 @@ export class WorkerRunner {
   constructor({
     board, repoDir, engineFactory, workRoot, testCommand = null, timeoutMs = 15 * 60_000,
     redTeam = false, reviewBudgetMs = 30 * 60_000, resolveRepoDir = null,
+    publishMode = null, publishRemote = "origin", budgetPollMs = 2000,
   }) {
     this.board = board;
     this.repoDir = repoDir;
@@ -55,6 +57,9 @@ export class WorkerRunner {
     this.timeoutMs = timeoutMs;
     this.redTeam = redTeam;
     this.reviewBudgetMs = reviewBudgetMs;
+    this.publishMode = publishMode;
+    this.publishRemote = publishRemote;
+    this.budgetPollMs = budgetPollMs;
     this.activeEngines = new Set();
     this.train = new MergeTrain({ repoDir, testCommand });
     this.resolveRepoDir = resolveRepoDir || (async () => repoDir);
@@ -172,6 +177,7 @@ export class WorkerRunner {
         cwd: worktree,
         tier: card.tier,
         prompt: this.workerPrompt(card, blocking),
+        budget: this.budgetOf(card),
       });
       usage = sumUsage(usage, fixStats);
       const dirty = await git(worktree, ["status", "--porcelain"]);
@@ -239,6 +245,7 @@ export class WorkerRunner {
         cwd: worktree,
         tier: card.tier,
         prompt: this.workerPrompt(card),
+        budget: this.budgetOf(card),
       });
       if (workerStats) await this.board.updateCard(id, { usage: workerStats }).catch(() => {});
 
@@ -272,8 +279,9 @@ export class WorkerRunner {
       if (merge.status === "merged") {
         await this.board.setStatus(id, "review", { report });
         await this.board.setStatus(id, "merged", { report });
+        const publish = await this.publishResult(card, repoDir, branch);
         await git(repoDir, ["branch", "-D", branch]).catch(() => {});
-        return { status: "merged", mergeCommit: merge.mergeCommit };
+        return { status: "merged", mergeCommit: merge.mergeCommit, publish };
       }
       if (merge.status === "scope-violation") {
         const reason = `worker changed files outside its scope: ${merge.outOfScope.join(", ")}`;
@@ -299,8 +307,9 @@ export class WorkerRunner {
         if (totalUsage) await this.board.updateCard(id, { usage: totalUsage }).catch(() => {});
         await this.board.setStatus(id, "review", { report });
         await this.board.setStatus(id, "merged", { report });
+        const publish = await this.publishResult(card, repoDir, branch);
         await git(repoDir, ["branch", "-D", branch]).catch(() => {});
-        return { status: "merged", via: "merger", mergeCommit: resolved.mergeCommit };
+        return { status: "merged", via: "merger", mergeCommit: resolved.mergeCommit, publish };
       }
       await this.escalate(card, "merge-conflict", merge.conflictedFiles, `unresolvable conflicts in: ${merge.conflictedFiles.join(", ")}`);
       return { status: "blocked", reason: "merge-conflict" };
@@ -400,8 +409,26 @@ export class WorkerRunner {
     await Promise.all(engines.map((e) => e.stop().catch(() => {})));
   }
 
+  budgetOf(card) {
+    if (!card || (card.maxTokens == null && card.maxCost == null)) return null;
+    return { maxTokens: card.maxTokens ?? Infinity, maxCost: card.maxCost ?? Infinity };
+  }
+
+  async publishResult(card, repoDir, branch) {
+    if (!this.publishMode) return null;
+    const result = await publishCard({
+      repoDir,
+      branch,
+      mode: this.publishMode,
+      remote: this.publishRemote,
+      title: `${card.id}: ${card.title}`,
+    });
+    await this.board.updateCard(card.id, { publish: result }).catch(() => {});
+    return result;
+  }
+
   /** Run one engine session to settled; returns {report, stats}. */
-  async runAgentSession({ name, cwd, tier, prompt }) {
+  async runAgentSession({ name, cwd, tier, prompt, budget = null }) {
     const engine = this.engineFactory({ name, cwd, tier });
     this.activeEngines.add(engine);
     let report = "";
@@ -409,9 +436,13 @@ export class WorkerRunner {
     const settled = new Promise((resolve) => {
       settle = resolve;
     });
+    let settledDone = false;
     const off = engine.onEvent((event) => {
       if (event.type === "text_end" && event.text) report = event.text;
-      if (event.type === "settled") settle(event);
+      if (event.type === "settled") {
+        settledDone = true;
+        settle(event);
+      }
     });
     let timer = null;
     try {
@@ -420,7 +451,25 @@ export class WorkerRunner {
         timer = setTimeout(() => reject(new Error(`${name} timed out after ${this.timeoutMs}ms`)), this.timeoutMs);
       });
       await engine.prompt(prompt);
-      await Promise.race([settled, timedOut]);
+      const budgetWatcher = budget
+        ? (async () => {
+            while (!settledDone) {
+              await new Promise((r) => setTimeout(r, this.budgetPollMs));
+              if (settledDone) return;
+              if (typeof engine.sessionStats !== "function") return;
+              const raw = await engine.sessionStats().catch(() => null);
+              const tokens = raw?.tokens?.total ?? 0;
+              const cost = raw?.cost ?? 0;
+              if (tokens > budget.maxTokens || cost > budget.maxCost) {
+                await engine.abort?.().catch(() => {});
+                throw new Error(
+                  `budget exceeded: tokens ${tokens} (max ${budget.maxTokens}), cost ${cost} (max ${budget.maxCost})`,
+                );
+              }
+            }
+          })()
+        : new Promise(() => {});
+      await Promise.race([settled, timedOut, budgetWatcher]);
       let stats = null;
       if (typeof engine.sessionStats === "function") {
         try {

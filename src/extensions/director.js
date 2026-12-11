@@ -174,6 +174,28 @@ export default function directorTools(pi) {
   });
 
   pi.registerTool({
+    name: "board_publish",
+    label: "Publish a card",
+    description:
+      "Publish a merged card: mode push-main pushes main to the remote; mode pr pushes the card branch and opens a PR when gh is available.",
+    parameters: {
+      type: "object",
+      properties: {
+        id: { type: "string" },
+        mode: { type: "string", enum: ["push-main", "pr"] },
+      },
+      required: ["id"],
+      additionalProperties: false,
+    },
+    async execute(_toolCallId, params) {
+      const { status, body } = await call(`/api/board/cards/${encodeURIComponent(params.id)}/publish`, jsonInit({ mode: params.mode || "push-main" }));
+      if (status !== 200) return result(`publish failed (HTTP ${status}): ${body.error || body.result?.error || ""}`);
+      const r = body.result || {};
+      return result(r.ok ? `published (${r.pushed})${r.pr ? ` PR: ${r.pr}` : ""}${r.note ? ` — ${r.note}` : ""}` : `publish failed: ${r.error || ""}`);
+    },
+  });
+
+  pi.registerTool({
     name: "bot_add",
     label: "Add a bot",
     description:

@@ -144,8 +144,13 @@ export class BoardStore {
     await this.refresh();
     const {
       title, goal, scope, deps = [], tier = "standard", type = "task", baseSha = null,
-      acceptance = [], verifyCommand = null, botId = null,
+      acceptance = [], verifyCommand = null, botId = null, maxTokens = null, maxCost = null,
     } = input;
+    for (const [field, value] of [["maxTokens", maxTokens], ["maxCost", maxCost]]) {
+      if (value != null && (!Number.isFinite(value) || value < 0)) {
+        throw new BoardError(`${field} must be a non-negative number`);
+      }
+    }
     if (!title || !String(title).trim()) throw new BoardError("card title is required");
     if (!goal || !String(goal).trim()) throw new BoardError("card goal is required");
     if (!Array.isArray(scope) || !scope.length || scope.some((s) => !String(s).trim())) {
@@ -171,6 +176,9 @@ export class BoardStore {
       scope: scope.map((s) => String(s).replace(/^\.\//, "")),
       deps: [...new Set(deps)],
       botId: botId ? String(botId) : null,
+      maxTokens: maxTokens ?? null,
+      maxCost: maxCost ?? null,
+      publish: null,
       acceptance: Array.isArray(acceptance) ? acceptance.map((a) => String(a)) : [],
       verifyCommand: Array.isArray(verifyCommand) && verifyCommand.length ? verifyCommand.map(String) : null,
       tier,

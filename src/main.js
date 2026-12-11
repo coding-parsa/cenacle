@@ -13,6 +13,7 @@ import { BoardStore } from "./board/board-store.js";
 import { WorkerRunner } from "./board/worker-runner.js";
 import { CardScheduler } from "./board/scheduler.js";
 import { BoardWatcher, wakeMessage } from "./app/board-watcher.js";
+import { publishCard } from "./board/publish.js";
 import { BotStore } from "./bots/bot-store.js";
 import { BotService } from "./app/bot-service.js";
 import { chainForTier } from "./app/tier-models.js";
@@ -115,6 +116,8 @@ const runner = new WorkerRunner({
   workRoot: path.join(dataDir, "worktrees"),
   testCommand,
   redTeam: true,
+  publishMode: env.PIDESK_MINI_PUBLISH_MODE || null,
+  publishRemote: env.PIDESK_MINI_GIT_REMOTE || "origin",
   engineFactory: ({ name, cwd, tier }) =>
     new PiEngine({
       name,
@@ -203,6 +206,19 @@ const app = createHttpServer({
   port: validPort(env.PIDESK_MINI_PORT),
   board,
   runner: guardedRunner,
+  onPublishCard: async (card, body) => {
+    const repoDir = card.botId ? botStore.getBot(card.botId).path : engine.opts.cwd;
+    const result = await publishCard({
+      repoDir,
+      branch: card.branch,
+      mode: body.mode || env.PIDESK_MINI_PUBLISH_MODE || "push-main",
+      remote: env.PIDESK_MINI_GIT_REMOTE || "origin",
+      title: `${card.id}: ${card.title}`,
+      body: card.report || "",
+    });
+    await board.updateCard(card.id, { publish: result }).catch(() => {});
+    return result;
+  },
   getBaseSha,
   onSessionReset: async () => {
     // A new chat starts with a clean board; the old one is archived on disk,
