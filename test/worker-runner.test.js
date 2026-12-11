@@ -801,6 +801,26 @@ test("a board reset archives worker transcripts so new cards do not inherit old 
   assert.equal(archives.length, 1); // the old board's transcripts are kept, not deleted
 });
 
+test("after a restart, counters resume from the transcript, not a stale card summary", async () => {
+  const ctx = fixture();
+  const card = await ctx.board.createCard({ title: "Restarted", goal: "g", scope: ["b.txt"] });
+  const behaviors = { worker: { script: [...scriptTurn("a"), ...scriptTurn("b")] } }; // no write: fails
+  const runner1 = runnerFor(ctx, behaviors);
+  assert.equal((await runner1.runCard(card.id)).status, "failed");
+  assert.equal(ctx.board.getCard(card.id).activity.turns, 2);
+  // simulate the lost final summary writes (kill -9 between events could do this)
+  await ctx.board.updateCard(card.id, { activity: { turns: 0, tools: 0, sessions: 0, lastAt: null } });
+  await ctx.board.setStatus(card.id, "queued", { failReason: null });
+  // a brand-new runner (server restart) must not restart the count from the stale summary
+  const runner2 = runnerFor(ctx, {
+    worker: { onPrompt: write("b.txt", "resumed\n"), script: scriptTurn("c") },
+  });
+  assert.equal((await runner2.runCard(card.id)).status, "merged");
+  const activity = ctx.board.getCard(card.id).activity;
+  assert.equal(activity.turns, 3); // 2 from the transcript + 1 new turn
+  assert.equal(activity.sessions, 2);
+});
+
 test("running a non-queued card throws instead of double-running", async () => {
   const ctx = fixture();
   const card = await ctx.board.createCard({ title: "Once", goal: "g", scope: ["b.txt"] });

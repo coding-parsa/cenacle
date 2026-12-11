@@ -202,6 +202,19 @@ test("malformed field types are refused, not coerced silently", async () => {
   await assert.rejects(() => store.createCard(card({ deps: "t1" })), /unknown dep/);
 });
 
+test("an update racing a reset in the same process fails instead of resurrecting cards", async () => {
+  const { store, file } = tempBoard();
+  const a = await store.createCard(card());
+  const pending = store.updateCard(a.id, { activity: { turns: 9, tools: 0, sessions: 1, lastAt: 1 } });
+  const resetting = store.reset();
+  await resetting;
+  await assert.rejects(pending, /not found/);
+  assert.deepEqual(store.listCards(), []);
+  const reloaded = new BoardStore({ file });
+  await reloaded.load();
+  assert.deepEqual(reloaded.listCards(), []); // the racing save never lands
+});
+
 test("unknown card ids throw", async () => {
   const { store } = tempBoard();
   assert.throws(() => store.getCard("t404"), /not found/);

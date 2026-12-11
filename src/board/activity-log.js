@@ -90,13 +90,24 @@ export class ActivityLog {
     }
   }
 
+  /** A symlinked dir/file is refused outright: transcripts never read or write through a link planted at the log path. */
+  isSymlink(target) {
+    try {
+      return fs.lstatSync(target).isSymbolicLink();
+    } catch {
+      return false;
+    }
+  }
+
   append(cardId, record) {
     const file = this.fileFor(cardId);
     if (!file) return false;
     try {
+      if (this.isSymlink(this.dir) || this.isSymlink(file)) return false;
       const line = `${JSON.stringify(record)}\n`;
       if (this.size(file) + Buffer.byteLength(line) > this.maxBytes) return false;
       fs.mkdirSync(this.dir, { recursive: true });
+      if (this.isSymlink(file)) return false; // re-check after mkdir: never write through a link
       fs.appendFileSync(file, line);
       return true;
     } catch (err) {
@@ -177,7 +188,7 @@ export class ActivityLog {
 
   readRecords(cardId) {
     const file = this.fileFor(cardId);
-    if (!file) return [];
+    if (!file || this.isSymlink(this.dir) || this.isSymlink(file)) return [];
     let raw;
     try {
       raw = fs.readFileSync(file, "utf8");

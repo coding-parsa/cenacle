@@ -249,6 +249,10 @@ test("card activity endpoint serves the worker transcript and validates ids", as
   const wrong = await fetch(`${url}/api/board/cards/t1/activity`, { method: "POST" });
   assert.equal(wrong.status, 405);
   await wrong.text();
+  assert.equal((await fetch(`${url}/api/board/cards/t1/activity`, { method: "HEAD" })).status, 405);
+  assert.equal((await fetch(`${url}/api/board/cards/t1%2F..%2Fboard/activity`)).status, 404); // encoded traversal never matches a card
+  assert.equal((await fetch(`${url}/api/board/cards/t1/activity/`)).status, 404); // trailing slash is a different (unknown) route
+  assert.equal((await fetch(`${url}/api/board/cards/t1/activity?probe=1`)).status, 200); // query string is not part of the route
   await server.stop();
 
   const bare = await makeServer(fakeService(), { board: { listCards: () => structuredClone(cards) } });

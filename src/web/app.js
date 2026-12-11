@@ -442,14 +442,17 @@ const cardActivityDialog = document.getElementById("card-activity");
 const cardActivityBody = document.getElementById("card-activity-body");
 const cardActivityTitle = document.getElementById("card-activity-title");
 let openCardId = null;
+let lastActivityJson = "";
 
 function closeCardActivity() {
   openCardId = null;
+  lastActivityJson = "";
   cardActivityDialog.hidden = true;
 }
 
 async function openCardActivity(id, title) {
   openCardId = id;
+  lastActivityJson = "";
   cardActivityTitle.textContent = title ? `${id} — ${title}` : `Worker activity — ${id}`;
   cardActivityDialog.hidden = false;
   cardActivityBody.replaceChildren(el("div", "card-branch", "loading worker activity…"));
@@ -469,12 +472,20 @@ async function refreshCardActivity() {
   }
   const data = await response.json().catch(() => null);
   if (openCardId !== id || !data) return;
+  const json = JSON.stringify(data);
+  if (json === lastActivityJson) return; // unchanged: keep scroll, selection and open sections
+  lastActivityJson = json;
   const scrollTop = cardActivityBody.scrollTop;
   paintCardActivity(data);
   cardActivityBody.scrollTop = scrollTop;
 }
 
 function paintCardActivity(data) {
+  const openPrompts = new Set(
+    [...cardActivityBody.querySelectorAll("details.activity-prompt")]
+      .filter((d) => d.open)
+      .map((d) => d.dataset.session),
+  );
   cardActivityBody.replaceChildren();
   const sessions = data.sessions || [];
   if (!sessions.length) {
@@ -496,6 +507,8 @@ function paintCardActivity(data) {
     if (session.error) section.append(el("div", "card-fail", session.error));
     if (session.prompt) {
       const prompt = el("details", "activity-prompt");
+      prompt.dataset.session = String(session.id);
+      prompt.open = openPrompts.has(String(session.id)); // a live repaint must not collapse what the user is reading
       prompt.append(el("summary", null, "task prompt"), el("pre", "tool-output", session.prompt));
       section.append(prompt);
     }

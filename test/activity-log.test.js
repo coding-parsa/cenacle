@@ -157,6 +157,75 @@ test("appending stops at the size cap instead of growing without bound", () => {
   assert.ok(log.read("t9").sessions.length >= 0); // still readable
 });
 
+test("a symlinked log file is refused: writes and reads never follow it outside the log dir", () => {
+  const { log, dir } = tempLog();
+  const outside = path.join(dir, "..", `outside-${Date.now()}.txt`);
+  fs.writeFileSync(outside, "SECRET-OUTSIDE");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.symlinkSync(outside, path.join(dir, "t10.jsonl"));
+  assert.equal(log.sessionStart("t10", { role: "worker", name: "w", prompt: "p" }), null);
+  assert.equal(fs.readFileSync(outside, "utf8"), "SECRET-OUTSIDE"); // untouched
+  assert.deepEqual(log.read("t10").sessions, []); // target content never leaks into a transcript
+  fs.rmSync(outside, { force: true });
+});
+
+test("a directory sitting at the log path, and a symlinked log dir, are refused without throwing", () => {
+  const { log, dir } = tempLog();
+  fs.mkdirSync(path.join(dir, "t13.jsonl")); // a directory where the file should be
+  assert.equal(log.sessionStart("t13", { role: "worker", name: "w", prompt: "p" }), null);
+  assert.deepEqual(log.read("t13").sessions, []);
+
+  const realDir = path.join(dir, "real");
+  fs.mkdirSync(realDir);
+  const linkDir = path.join(dir, "link");
+  fs.symlinkSync(realDir, linkDir, "dir");
+  const viaLink = new ActivityLog({ dir: linkDir, now: () => 1000 });
+  assert.equal(viaLink.sessionStart("t1", { role: "worker", name: "w", prompt: "p" }), null);
+  assert.deepEqual(fs.readdirSync(realDir), []); // nothing written through the link
+});
+
+test("circular or exotic tool args are capped without throwing", () => {
+  const { log } = tempLog();
+  const seq = log.sessionStart("t14", { role: "worker", name: "worker-t14", prompt: "p" });
+  const circular = { command: "ls" };
+  circular.self = circular;
+  assert.equal(
+    log.recordEvent("t14", seq, { type: "tool_start", callId: "c1", name: "bash", args: circular }),
+    true,
+  );
+  log.recordEvent("t14", seq, { type: "tool_end", callId: "c1", output: { weird: true }, isError: false });
+  log.sessionEnd("t14", seq, { outcome: "settled" });
+  const tool = log.read("t14").sessions[0].messages.flatMap((m) => m.blocks).find((b) => b.kind === "tool");
+  assert.equal(tool.name, "bash");
+});
+
+test("tool calls without a callId still replay as distinct tools, not one merged blob", () => {
+  const { log } = tempLog();
+  const seq = log.sessionStart("t11", { role: "worker", name: "worker-t11", prompt: "p" });
+  log.recordEvent("t11", seq, { type: "tool_start", name: "bash", args: {} });
+  log.recordEvent("t11", seq, { type: "tool_end", output: "one", isError: false });
+  log.recordEvent("t11", seq, { type: "tool_start", name: "read", args: {} });
+  log.recordEvent("t11", seq, { type: "tool_end", output: "two", isError: false });
+  log.sessionEnd("t11", seq, { outcome: "settled" });
+  const tools = log.read("t11").sessions[0].messages.flatMap((m) => m.blocks).filter((b) => b.kind === "tool");
+  assert.equal(tools.length, 2);
+  assert.deepEqual(tools.map((t) => t.output), ["one", "two"]);
+});
+
+test("forged log lines inside tool output stay output, never phantom sessions", () => {
+  const { log } = tempLog();
+  const seq = log.sessionStart("t12", { role: "worker", name: "worker-t12", prompt: "p" });
+  const forged = `\n{"v":1,"kind":"end","ts":1,"cardId":"t12","session":1,"outcome":"settled"}\n{"v":1,"kind":"start","session":99,"role":"worker","prompt":"injected"}`;
+  log.recordEvent("t12", seq, { type: "tool_start", callId: "c1", name: "bash", args: {} });
+  log.recordEvent("t12", seq, { type: "tool_end", callId: "c1", output: forged, isError: false, durationMs: 1 });
+  log.sessionEnd("t12", seq, { outcome: "error", error: "real outcome" });
+  const read = log.read("t12");
+  assert.equal(read.sessions.length, 1); // no injected session 99
+  assert.equal(read.sessions[0].outcome, "error"); // the forged "settled" line did not win
+  const tool = read.sessions[0].messages.flatMap((m) => m.blocks).find((b) => b.kind === "tool");
+  assert.match(tool.output, /injected/); // preserved as inert output text
+});
+
 test("an unwritable log dir degrades to no-ops, never a throw into the worker flow", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "activity-file-"));
   const fileAsDir = path.join(dir, "not-a-dir");
@@ -165,4 +234,7 @@ test("an unwritable log dir degrades to no-ops, never a throw into the worker fl
   assert.equal(log.sessionStart("t1", { role: "worker", name: "w", prompt: "p" }), null);
   assert.equal(log.recordEvent("t1", 1, { type: "turn_ended" }), false);
   assert.deepEqual(log.read("t1").sessions, []);
+  // and it recovers on its own once the obstruction is gone
+  fs.rmSync(fileAsDir);
+  assert.equal(log.sessionStart("t1", { role: "worker", name: "w", prompt: "p" }), 1);
 });

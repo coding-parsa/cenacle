@@ -17,6 +17,7 @@ export class ChatSession {
     this.messages = [];
     this.queue = { steering: [], followUp: [] };
     this.seq = 0;
+    this.toolSeq = 0;
     this.currentId = null;
   }
 
@@ -142,10 +143,13 @@ export class ChatSession {
       }
       case "tool_start": {
         const message = this.currentMessage();
-        if (this.findTool(event.callId)) return;
+        // An engine that omits call ids must not collapse distinct tools into
+        // one block (transcript replay and malformed streams both hit this).
+        const callId = event.callId ? String(event.callId) : `tool-${++this.toolSeq}`;
+        if (this.findTool(callId)) return;
         message.blocks.push({
           kind: "tool",
-          callId: event.callId,
+          callId,
           name: event.name,
           args: event.args ?? {},
           output: "",
@@ -163,7 +167,12 @@ export class ChatSession {
         return;
       }
       case "tool_end": {
-        const tool = this.findTool(event.callId);
+        // With no call id to match on, the end belongs to the oldest running tool.
+        const tool =
+          this.findTool(event.callId) ||
+          (!event.callId
+            ? this.messages.flatMap((m) => m.blocks).find((b) => b.kind === "tool" && b.status === "running")
+            : null);
         if (!tool) return;
         tool.output = event.output ?? tool.output;
         tool.status = event.isError ? "error" : "ok";

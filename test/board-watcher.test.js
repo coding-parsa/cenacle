@@ -104,6 +104,22 @@ test("bookkeeping updates (wakeReports) do not re-trigger a wake for the same fa
   assert.deepEqual(watcher.scan(), []);
 });
 
+test("activity summary writes (turn counters) never re-wake the director", async () => {
+  const { board, a } = await setup();
+  const watcher = new BoardWatcher({ board });
+  watcher.markInitial();
+  await board.setStatus(a.id, "running");
+  await board.updateCard(a.id, { activity: { turns: 7, tools: 3, sessions: 1, lastAt: 1 } });
+  assert.deepEqual(watcher.scan(), []); // running: nothing
+  await board.setStatus(a.id, "review");
+  await board.setStatus(a.id, "merged");
+  assert.equal(watcher.scan().length, 1);
+  // the runner's late summary/publish writes land after the terminal state
+  await board.updateCard(a.id, { activity: { turns: 9, tools: 4, sessions: 1, lastAt: 2 } });
+  await board.updateCard(a.id, { publish: { ok: true } });
+  assert.deepEqual(watcher.scan(), []);
+});
+
 test("a card swept at startup (server restarted) is still reported once, not swallowed", async () => {
   const { board, a } = await setup();
   await board.setStatus(a.id, "running");

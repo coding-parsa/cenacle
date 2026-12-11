@@ -23,6 +23,11 @@ gate, the parallel CardScheduler, and publishing merged work.
   card carries a live `activity` summary {turns, tools, sessions, lastAt}
   counting worker turns only (pi turn_end events, cumulative across
   requeues). Board reset archives the transcripts with the board.
+  Transcripts are observability only — no scheduling/merge/budget decision
+  reads them; a cold runner resumes counters from them (display), never
+  below the transcript. A symlinked log dir/file is refused outright.
+  One server process per data dir is assumed (merge-on-save tolerates
+  readers, not concurrent writers/resets).
 
 ## Decisions
 - Merger authority stops at mechanical conflicts — semantic ones escalate —

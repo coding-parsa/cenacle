@@ -137,10 +137,25 @@ export class WorkerRunner {
     } catch {
       existing = null; // card already gone (board reset): start from zero
     }
+    // The card summary is written per event and can lag the transcript when
+    // the process dies between the two (kill -9 mid-run). On a cold start
+    // (fresh runner after a restart) resume from whichever is ahead — the
+    // transcript is the record the user opens, so the counts must not
+    // disagree with it. This runs once per card per process, at session start.
+    let logged = null;
+    try {
+      if (this.activityLog && typeof this.activityLog.read === "function") {
+        logged = this.activityLog.read(cardId);
+      }
+    } catch {
+      logged = null; // logging is best-effort; the summary alone still works
+    }
+    const loggedSessions = logged ? logged.sessions.filter((s) => s.role === "worker").length : 0;
+    const ahead = (summary, transcript) => Math.max(summary || 0, transcript || 0);
     counters = {
-      turns: Number.isFinite(existing?.turns) ? existing.turns : 0,
-      tools: Number.isFinite(existing?.tools) ? existing.tools : 0,
-      sessions: Number.isFinite(existing?.sessions) ? existing.sessions : 0,
+      turns: ahead(Number.isFinite(existing?.turns) ? existing.turns : 0, logged?.turns),
+      tools: ahead(Number.isFinite(existing?.tools) ? existing.tools : 0, logged?.tools),
+      sessions: ahead(Number.isFinite(existing?.sessions) ? existing.sessions : 0, loggedSessions),
       lastAt: existing?.lastAt ?? null,
     };
     this.cardActivity.set(cardId, counters);
@@ -589,6 +604,9 @@ export class WorkerRunner {
   async runAgentSession({ name, cwd, tier, prompt, budget = null, budgetBase = null, cardId = null, role = "worker" }) {
     const engine = this.engineFactory({ name, cwd, tier });
     this.activeEngines.add(engine);
+    // Initialize counters BEFORE sessionStart appends this session's start
+    // record, or the transcript-based resume would double-count it.
+    if (cardId) this.countersFor(cardId);
     const activitySeq = cardId
       ? this.tryActivity(() => this.activityLog?.sessionStart(cardId, { role, name, prompt }))
       : null;

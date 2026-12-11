@@ -68,6 +68,24 @@ test("a failed tool is marked error", () => {
   assert.equal(s.snapshot().messages.at(-1).blocks[0].status, "error");
 });
 
+test("tools without call ids stay distinct and pair with their ends in order", () => {
+  const s = session();
+  s.apply({ type: "turn_started" });
+  s.apply({ type: "tool_start", name: "bash", args: {} });
+  s.apply({ type: "tool_start", name: "read", args: {} });
+  s.apply({ type: "tool_end", output: "one", isError: false });
+  s.apply({ type: "tool_end", output: "two", isError: true });
+  const tools = s.snapshot().messages.at(-1).blocks.filter((b) => b.kind === "tool");
+  assert.equal(tools.length, 2);
+  assert.deepEqual(tools.map((t) => [t.name, t.output, t.status]), [
+    ["bash", "one", "ok"],
+    ["read", "two", "error"],
+  ]);
+  // an id-less end with nothing running is dropped, not a crash
+  s.apply({ type: "tool_end", output: "ghost", isError: false });
+  assert.equal(s.snapshot().messages.at(-1).blocks.filter((b) => b.kind === "tool").length, 2);
+});
+
 test("turn_started means working and settled returns to idle and closes blocks", () => {
   const s = session();
   s.apply({ type: "turn_started" });
