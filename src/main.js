@@ -31,7 +31,9 @@ const routerChain =
   "opencode-go/muse-ember-1.1-free,opencode-go/subq-savant-1.4-free,openrouter/nvidia/nemotron-3-ultra-550b-a55b:free";
 const engine = new PiEngine({
   name: env.PIDESK_MINI_NAME || "pidesk-mini",
-  cwd: env.PIDESK_MINI_CWD || os.homedir(),
+  // The main (director) bot lives in the harness's own folder by default;
+  // its tools are not confined to cwd, so access is not limited by this.
+  cwd: env.PIDESK_MINI_CWD || path.dirname(here),
   sessionDir,
   bin: env.PI_BIN || "pi",
   model: routerOn ? "router/auto" : env.PI_MODEL || "",

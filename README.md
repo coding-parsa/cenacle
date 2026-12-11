@@ -21,7 +21,7 @@ npm start          # node src/main.js
 | `PIDESK_MINI_HOST` | `127.0.0.1` | bind address |
 | `PIDESK_MINI_PORT` | `5190` | port |
 | `PIDESK_MINI_DATA` | `~/.local/share/pidesk-mini` | sessions (pi session dir) |
-| `PIDESK_MINI_CWD` | `$HOME` | the folder the agent works in |
+| `PIDESK_MINI_CWD` | harness install dir | the main (director) bot's folder; its tools can reach any path the process can |
 | `PI_BIN` | `pi` | the pi executable |
 | `PI_MODEL` | pi's default | `provider/model` passed to pi |
 | `PI_THINKING` | pi's default | thinking level |
