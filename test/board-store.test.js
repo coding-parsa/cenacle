@@ -92,6 +92,20 @@ test("a corrupted board file fails loud instead of silently emptying", async () 
   });
 });
 
+test("sweepRunning blocks cards orphaned by a server restart", async () => {
+  const { store, file } = tempBoard();
+  const a = await store.createCard(card());
+  const b = await store.createCard(card({ title: "B" }));
+  await store.setStatus(a.id, "running");
+  const reloaded = new BoardStore({ file });
+  await reloaded.load();
+  const swept = await reloaded.sweepRunning("server restarted");
+  assert.deepEqual(swept, [a.id]);
+  assert.equal(reloaded.getCard(a.id).status, "blocked");
+  assert.match(reloaded.getCard(a.id).failReason, /restarted/);
+  assert.equal(reloaded.getCard(b.id).status, "queued");
+});
+
 test("unknown card ids throw", async () => {
   const { store } = tempBoard();
   assert.throws(() => store.getCard("t404"), /not found/);

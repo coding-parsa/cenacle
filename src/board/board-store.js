@@ -162,6 +162,21 @@ export class BoardStore {
     return structuredClone(card);
   }
 
+  /** Cards left "running" by a dead process become blocked, never silently resumed. */
+  async sweepRunning(reason) {
+    if (!this.loaded) await this.load();
+    const swept = [];
+    for (const card of this.cards) {
+      if (card.status !== "running") continue;
+      card.status = "blocked";
+      card.failReason = reason;
+      card.updatedAt = this.now();
+      swept.push(card.id);
+    }
+    if (swept.length) this.save();
+    return swept;
+  }
+
   /** Merged deps satisfied and no running card overlapping the scope. */
   nextRunnable() {
     const byId = new Map(this.cards.map((c) => [c.id, c]));

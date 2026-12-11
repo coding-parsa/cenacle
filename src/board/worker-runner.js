@@ -72,11 +72,16 @@ export class WorkerRunner {
 
     try {
       fs.mkdirSync(this.workRoot, { recursive: true });
-      try {
-        await git(this.repoDir, ["worktree", "add", "-b", branch, worktree, baseSha]);
-      } catch {
-        // retry after a crash: the branch already exists, reuse it as-is
-        await git(this.repoDir, ["worktree", "add", worktree, branch]);
+      const registered = (await git(this.repoDir, ["worktree", "list", "--porcelain"]).catch(() => ""))
+        .split("\n")
+        .some((line) => line === `worktree ${worktree}`);
+      if (!registered) {
+        try {
+          await git(this.repoDir, ["worktree", "add", "-b", branch, worktree, baseSha]);
+        } catch {
+          // retry after a crash: the branch already exists, reuse it as-is
+          await git(this.repoDir, ["worktree", "add", worktree, branch]);
+        }
       }
       const report = await this.runAgentSession({
         name: `worker-${id}`,

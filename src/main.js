@@ -93,6 +93,8 @@ if (started) {
 // their own pi children in per-card worktrees of the chat's working folder.
 const board = new BoardStore({ file: path.join(dataDir, "board.json") });
 await board.load().catch((err) => console.error(`board unavailable: ${err.message}`));
+const swept = await board.sweepRunning("server restarted during run").catch(() => []);
+if (swept.length) console.log(`board: swept orphaned running card(s) ${swept.join(", ")}`);
 const testCommand = env.PIDESK_MINI_TEST_COMMAND
   ? env.PIDESK_MINI_TEST_COMMAND.split(/\s+/).filter(Boolean)
   : null;

@@ -205,6 +205,19 @@ test("a repoDir that is not a git repo fails the card instead of throwing out", 
   assert.equal(ctx.board.getCard(card.id).status, "failed");
 });
 
+test("a leftover registered worktree from a crashed run is reused", async () => {
+  const ctx = fixture();
+  const card = await ctx.board.createCard({ title: "Crashy", goal: "g", scope: ["b.txt"] });
+  // simulate the crashed previous attempt: branch + registered worktree exist
+  const wt = path.join(ctx.workRoot, card.id);
+  fs.mkdirSync(ctx.workRoot, { recursive: true });
+  git(ctx.repo, ["worktree", "add", "-b", `task/${card.id}`, wt, "main"]);
+  const runner = runnerFor(ctx, { worker: { onPrompt: write("b.txt", "recovered\n") } });
+  const result = await runner.runCard(card.id);
+  assert.equal(result.status, "merged");
+  assert.equal(fs.readFileSync(path.join(ctx.repo, "b.txt"), "utf8"), "recovered\n");
+});
+
 test("running a non-queued card throws instead of double-running", async () => {
   const ctx = fixture();
   const card = await ctx.board.createCard({ title: "Once", goal: "g", scope: ["b.txt"] });

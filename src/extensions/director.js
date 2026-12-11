@@ -9,9 +9,13 @@ const RUN_TIMEOUT_MS = Number(process.env.PIDESK_MINI_DIRECTOR_TIMEOUT_MS || 15 
 const result = (text) => ({ content: [{ type: "text", text }], details: {} });
 
 async function call(path, init) {
-  const response = await fetch(`${baseUrl}${path}`, init);
-  const body = await response.json().catch(() => ({}));
-  return { status: response.status, body };
+  try {
+    const response = await fetch(`${baseUrl}${path}`, init);
+    const body = await response.json().catch(() => ({}));
+    return { status: response.status, body };
+  } catch (err) {
+    return { status: 0, body: { error: `board unavailable: ${err.message}` } };
+  }
 }
 
 const jsonInit = (body) => ({

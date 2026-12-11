@@ -72,6 +72,16 @@ test("run_card reports failure instead of hanging forever", async () => {
   assert.match(textOf(result), /boom/);
 });
 
+test("a dead board API returns an error result instead of throwing", async () => {
+  const { tools } = setup(async () => {
+    throw new Error("ECONNREFUSED");
+  });
+  const listed = await tools.get("board_list_cards").execute("c1", {});
+  assert.match(textOf(listed), /ECONNREFUSED|unavailable/i);
+  const ran = await tools.get("board_run_card").execute("c1", { id: "t1" });
+  assert.match(textOf(ran), /ECONNREFUSED|unavailable/i);
+});
+
 test("a missing card is an error result, not a throw", async () => {
   const { tools } = setup(async () => jsonResponse(404, { error: "card not found: t9" }));
   const result = await tools.get("board_run_card").execute("c1", { id: "t9" });
