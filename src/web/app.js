@@ -1,7 +1,7 @@
 // The UI is a projection: the server owns the conversation and pushes a
 // snapshot after every change. Nothing here decides what a message means.
 
-import { modelOptions, thinkingOptions, viewModel } from "./render.js";
+import { modelChoices, modelOptions, thinkingOptions, viewModel } from "./render.js";
 
 const log = document.getElementById("log");
 const input = document.getElementById("input");
@@ -11,6 +11,8 @@ const stopBtn = document.getElementById("stop");
 const conn = document.getElementById("conn");
 const modelSelect = document.getElementById("model-select");
 const thinkingSelect = document.getElementById("thinking-select");
+const modelFilter = document.getElementById("model-filter");
+const modelCount = document.getElementById("model-count");
 
 let pinned = true;
 
@@ -126,9 +128,20 @@ async function loadOptions() {
     return;
   }
   const data = await response.json();
-  fillSelect(modelSelect, modelOptions(data.models, data.selection));
+  modelData = { models: data.models || [], selection: data.selection || null };
+  paintModels();
   fillSelect(thinkingSelect, thinkingOptions(data.levels, data.selection));
 }
+
+let modelData = { models: [], selection: null };
+
+function paintModels() {
+  const choices = modelChoices(modelData.models, modelData.selection, modelFilter.value);
+  fillSelect(modelSelect, modelOptions(choices, modelData.selection));
+  modelCount.textContent = `${choices.length}/${modelData.models.length}`;
+}
+
+modelFilter.addEventListener("input", paintModels);
 
 async function postJson(path, body) {
   const response = await fetch(path, {

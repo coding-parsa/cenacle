@@ -46,6 +46,26 @@ export function messageView(message) {
   };
 }
 
+/** Case-insensitive search over provider/id/name. */
+export function filterModels(models = [], query = "") {
+  const q = String(query).trim().toLowerCase();
+  if (!q) return models;
+  return (models || []).filter((model) =>
+    `${model.provider}/${model.id} ${model.name || ""}`.toLowerCase().includes(q),
+  );
+}
+
+/** The filtered list, but the current model never disappears from the picker. */
+export function modelChoices(models = [], selection = null, query = "") {
+  const filtered = filterModels(models, query);
+  const current = selection && selection.model;
+  if (current && !filtered.some((m) => m.provider === current.provider && m.id === current.id)) {
+    const selected = (models || []).find((m) => m.provider === current.provider && m.id === current.id);
+    if (selected) filtered.unshift(selected);
+  }
+  return filtered;
+}
+
 /** Provider-qualified options for the model picker, with the current one marked. */
 export function modelOptions(models = [], selection = null) {
   const current = selection && selection.model ? `${selection.model.provider}/${selection.model.id}` : "";

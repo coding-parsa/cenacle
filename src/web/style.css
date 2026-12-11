@@ -159,6 +159,18 @@ button:hover { border-color: var(--accent); }
 .control select:hover { border-color: var(--accent); }
 .control select:focus { outline: none; border-color: var(--accent); }
 .control select:disabled { opacity: 0.5; cursor: default; }
+.control input[type="search"] {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 3px 6px;
+  font: inherit;
+  font-size: 12px;
+  width: 110px;
+}
+.control input[type="search"]:focus { outline: none; border-color: var(--accent); }
+.count { color: var(--dim); font-size: 11px; min-width: 48px; }
 #input {
   flex: 1;
   resize: none;

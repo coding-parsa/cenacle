@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { blockView, messageView, modelOptions, statusView, thinkingOptions, toolSummary, viewModel } from "../src/web/render.js";
+import { blockView, filterModels, messageView, modelChoices, modelOptions, statusView, thinkingOptions, toolSummary, viewModel } from "../src/web/render.js";
 
 test("status view names the three states", () => {
   assert.equal(statusView("idle").label, "idle");
@@ -50,6 +50,30 @@ test("a message maps its blocks and keeps role and id", () => {
   assert.equal(view.id, "m1");
   assert.equal(view.role, "assistant");
   assert.deepEqual(view.blocks.map((b) => b.kind), ["text", "thinking"]);
+});
+
+test("filterModels matches id, provider and name, case-insensitively", () => {
+  const models = [
+    { provider: "opencode-go", id: "subq-savant", name: "SubQ Savant" },
+    { provider: "openrouter", id: "nemotron", name: "Nemotron Ultra" },
+    { provider: "opencode-go", id: "glm-flash", name: "GLM Flash" },
+  ];
+  assert.equal(filterModels(models, "").length, 3);
+  assert.deepEqual(filterModels(models, "SUBQ").map((m) => m.id), ["subq-savant"]);
+  assert.deepEqual(filterModels(models, "openrouter").map((m) => m.id), ["nemotron"]);
+  assert.deepEqual(filterModels(models, "ultra").map((m) => m.id), ["nemotron"]);
+  assert.deepEqual(filterModels(models, "nope"), []);
+});
+
+test("modelChoices keeps the current model visible even when filtered out", () => {
+  const models = [
+    { provider: "a", id: "current" },
+    { provider: "b", id: "other" },
+  ];
+  const selection = { model: { provider: "a", id: "current" } };
+  assert.deepEqual(modelChoices(models, selection, "other").map((m) => m.id), ["current", "other"]);
+  assert.deepEqual(modelChoices(models, selection, "current").map((m) => m.id), ["current"]);
+  assert.deepEqual(modelChoices(models, selection, "zzz").map((m) => m.id), ["current"]);
 });
 
 test("model options are provider-qualified and mark the selection", () => {
