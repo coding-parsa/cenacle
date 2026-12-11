@@ -198,6 +198,13 @@ export class WorkerRunner {
     await this.board.setStatus(id, "running", { branch, baseSha, worktree });
 
     try {
+      try {
+        await git(this.repoDir, ["rev-parse", "--git-dir"]);
+      } catch {
+        const reason = `working folder ${this.repoDir} is not a git repository — board cards need one (point PIDESK_MINI_CWD at a repo)`;
+        await this.board.setStatus(id, "failed", { failReason: reason });
+        return { status: "failed", reason: "not-a-git-repo" };
+      }
       fs.mkdirSync(this.workRoot, { recursive: true });
       const registered = (await git(this.repoDir, ["worktree", "list", "--porcelain"]).catch(() => ""))
         .split("\n")

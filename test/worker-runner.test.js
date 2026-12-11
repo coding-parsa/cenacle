@@ -213,6 +213,7 @@ test("a repoDir that is not a git repo fails the card instead of throwing out", 
   const result = await runner.runCard(card.id);
   assert.equal(result.status, "failed");
   assert.equal(ctx.board.getCard(card.id).status, "failed");
+  assert.match(ctx.board.getCard(card.id).failReason, /not a git repository.*board cards need one/s);
 });
 
 test("a leftover registered worktree from a crashed run is reused", async () => {
