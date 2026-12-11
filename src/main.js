@@ -27,7 +27,7 @@ const engine = new PiEngine({
   env: { HOME: env.HOME || os.homedir() },
 });
 
-const compactThreshold = Number(env.PIDESK_MINI_COMPACT_THRESHOLD_TOKENS || 0);
+const compactThreshold = Number(env.PIDESK_MINI_COMPACT_THRESHOLD_TOKENS || 240_000);
 const service = new ChatService({
   engine,
   compactionThresholdTokens: compactThreshold > 0 ? compactThreshold : null,

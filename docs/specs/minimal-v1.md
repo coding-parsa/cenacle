@@ -66,7 +66,7 @@ stop(): Promise<void>
 
 Auto-compaction policy: at `settled`, if context tokens pass the configured
 threshold, the service asks pi to compact once and notices the result.
-Default off; set via `PIDESK_MINI_COMPACT_THRESHOLD_TOKENS` or the UI.
+Default 240,000 tokens; set via `PIDESK_MINI_COMPACT_THRESHOLD_TOKENS` or the UI (empty in the UI turns it off until restart).
 | POST | `/api/abort` | – | `{ok:true}` |
 | GET | `/api/options` | – | `{models, levels, selection}` |
 | POST | `/api/model` | `{provider, modelId}` | `{ok:true, selection}` |
