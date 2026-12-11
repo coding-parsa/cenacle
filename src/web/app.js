@@ -413,27 +413,6 @@ boardToggle.addEventListener("click", async () => {
   if (!boardPanel.hidden) await loadBoard();
 });
 
-document.getElementById("board-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const title = document.getElementById("card-title").value.trim();
-  const goal = document.getElementById("card-goal").value.trim();
-  const scope = document
-    .getElementById("card-scope")
-    .value.split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  const tier = document.getElementById("card-tier").value;
-  const response = await fetch("/api/board/cards", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ title, goal, scope, tier }),
-  }).catch(() => null);
-  if (response && response.ok) {
-    event.target.reset();
-    await loadBoard();
-  }
-});
-
 setInterval(() => {
   if (!boardPanel.hidden) loadBoard();
 }, 3000);

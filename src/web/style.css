@@ -188,16 +188,7 @@ button:hover { border-color: var(--accent); }
 }
 .board[hidden] { display: none; }
 .board h2 { font-size: 13px; margin: 0 0 8px; letter-spacing: 0.05em; }
-#board-form { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
-#board-form input, #board-form select {
-  background: var(--panel);
-  color: var(--text);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 3px 6px;
-  font: inherit;
-  font-size: 12px;
-}
+.board .hint { color: var(--dim); margin: 0 0 8px; }
 #board-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .card {
   background: var(--panel);

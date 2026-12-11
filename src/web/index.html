@@ -20,17 +20,7 @@
     <main id="log" aria-live="polite"></main>
     <section id="board" class="board" hidden aria-label="task board">
       <h2>Board</h2>
-      <form id="board-form">
-        <input id="card-title" type="text" placeholder="title" required />
-        <input id="card-goal" type="text" placeholder="goal" required />
-        <input id="card-scope" type="text" placeholder="scope (comma separated paths)" required />
-        <select id="card-tier" aria-label="tier">
-          <option value="fast">fast</option>
-          <option value="standard" selected>standard</option>
-          <option value="strong">strong</option>
-        </select>
-        <button type="submit">add card</button>
-      </form>
+      <p class="hint">Cards are created by the director from chat — watch them here.</p>
       <ul id="board-list"></ul>
     </section>
     <section id="queue" class="queue" hidden aria-label="queued messages">
