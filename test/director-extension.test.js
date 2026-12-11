@@ -28,7 +28,7 @@ const textOf = (result) => result.content[0].text;
 
 test("board tools are registered with the expected names", () => {
   const { tools } = setup(async () => jsonResponse(200, {}));
-  for (const name of ["board_list_cards", "board_create_card", "board_run_card"]) {
+  for (const name of ["board_list_cards", "board_create_card", "board_run_card", "bot_add", "bot_list", "bot_send"]) {
     assert.ok(tools.has(name), `missing tool ${name}`);
   }
 });

@@ -263,6 +263,39 @@ test("running a missing card is 404 and a busy runner is 409", async () => {
   await server.stop();
 });
 
+test("bots endpoints create, list and message (POST must not 405)", async () => {
+  const fakeBots = {
+    added: [],
+    listBots: () => [{ id: "b1", name: "alpha", path: "/tmp/alpha", identity: "keeper" }],
+    async addBot(body) {
+      fakeBots.added.push(body);
+      return { id: "b1", name: body.name, path: body.path, identity: body.identity || "" };
+    },
+    async send(id, message) {
+      return `heard ${id}: ${message}`;
+    },
+  };
+  const { server, url } = await makeServer(fakeService(), { bots: fakeBots });
+  const json = { "content-type": "application/json" };
+  const created = await fetch(`${url}/api/bots`, {
+    method: "POST",
+    headers: json,
+    body: JSON.stringify({ name: "alpha", path: "/tmp/alpha", identity: "keeper" }),
+  });
+  assert.equal(created.status, 201);
+  const listed = await fetch(`${url}/api/bots`);
+  assert.equal(listed.status, 200);
+  assert.equal((await listed.json()).bots.length, 1);
+  const sent = await fetch(`${url}/api/bots/alpha/send`, {
+    method: "POST",
+    headers: json,
+    body: JSON.stringify({ message: "hi" }),
+  });
+  assert.equal(sent.status, 200);
+  assert.match((await sent.json()).reply, /heard alpha: hi/);
+  await server.stop();
+});
+
 test("a bad body is 400 and an empty message is 400", async () => {
   const { server, url } = await makeServer();
   const bad = await fetch(`${url}/api/prompt`, { method: "POST", body: "{" });

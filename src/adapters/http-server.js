@@ -99,6 +99,7 @@ export function createHttpServer({
   keepAliveMs = 25_000,
   board = null,
   runner = null,
+  bots = null,
   getBaseSha = async () => null,
 }) {
   const clients = new Set();
@@ -193,6 +194,42 @@ export function createHttpServer({
         return sendJson(res, 200, { ok: true, cleared: await service.clearQueue() });
       } catch (err) {
         return sendJson(res, 500, { error: err.message });
+      }
+    }
+    if (pathname === "/api/bots") {
+      if (!bots) return sendJson(res, 404, { error: "bots unavailable" });
+      if (req.method === "GET") return sendJson(res, 200, { bots: bots.listBots() });
+      if (req.method !== "POST") return methodNotAllowed(res, "GET, POST");
+      let body;
+      try {
+        body = await readJson(req, bodyLimit);
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.message });
+      }
+      try {
+        const bot = await bots.addBot(body);
+        return sendJson(res, 201, { bot });
+      } catch (err) {
+        return sendJson(res, 400, { error: err.message });
+      }
+    }
+    const botSendMatch = pathname.match(/^\/api\/bots\/([^/]+)\/send$/);
+    if (botSendMatch) {
+      if (req.method !== "POST") return methodNotAllowed(res, "POST");
+      if (!bots) return sendJson(res, 404, { error: "bots unavailable" });
+      let body;
+      try {
+        body = await readJson(req, bodyLimit);
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.message });
+      }
+      const message = typeof body.message === "string" ? body.message.trim() : "";
+      if (!message) return sendJson(res, 400, { error: "message is required" });
+      try {
+        const reply = await bots.send(decodeURIComponent(botSendMatch[1]), message);
+        return sendJson(res, 200, { ok: true, reply });
+      } catch (err) {
+        return sendJson(res, 400, { error: err.message });
       }
     }
     if (pathname === "/api/board") {

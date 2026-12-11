@@ -11,6 +11,8 @@ import { createHttpServer } from "./adapters/http-server.js";
 import { ChatService } from "./app/chat-service.js";
 import { BoardStore } from "./board/board-store.js";
 import { WorkerRunner } from "./board/worker-runner.js";
+import { BotStore } from "./bots/bot-store.js";
+import { BotService } from "./app/bot-service.js";
 import { execFileSync } from "node:child_process";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -140,8 +142,31 @@ const getBaseSha = async () => {
   }
 };
 
+const botStore = new BotStore({ file: path.join(dataDir, "bots.json") });
+await botStore.load().catch((err) => console.error(`bots unavailable: ${err.message}`));
+const botRoots = env.PIDESK_MINI_BOT_ROOTS
+  ? env.PIDESK_MINI_BOT_ROOTS.split(path.delimiter).filter(Boolean)
+  : [os.homedir(), engine.opts.cwd];
+const bots = new BotService({
+  store: botStore,
+  allowedRoots: botRoots,
+  sessionRoot: path.join(dataDir, "bot-sessions"),
+  engineFactory: (opts) =>
+    new PiEngine({
+      name: opts.name,
+      cwd: opts.cwd,
+      sessionDir: opts.sessionDir,
+      bin: env.PI_BIN || "pi",
+      model: routerOn ? "router/auto" : env.PI_MODEL || "",
+      extension: routerOn ? path.join(here, "extensions", "auto-router.js") : null,
+      appendSystemPrompt: opts.appendSystemPrompt,
+      env: { HOME: env.HOME || os.homedir(), PI_ROUTER_CHAIN: routerChain },
+    }),
+});
+
 const app = createHttpServer({
   service,
+  bots,
   webRoot: path.join(here, "web"),
   host: env.PIDESK_MINI_HOST || "127.0.0.1",
   port: validPort(env.PIDESK_MINI_PORT),
@@ -158,6 +183,7 @@ async function shutdown(signal) {
   shuttingDown = true;
   console.log(`pidesk-mini stopping (${signal})`);
   await app.stop();
+  await bots.stopAll().catch(() => {});
   await service.stop();
   process.exit(0);
 }

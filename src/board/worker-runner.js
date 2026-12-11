@@ -383,15 +383,17 @@ export class WorkerRunner {
       if (event.type === "text_end" && event.text) report = event.text;
       if (event.type === "settled") settle(event);
     });
+    let timer = null;
     try {
       await engine.start();
-      const timedOut = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error(`${name} timed out after ${this.timeoutMs}ms`)), this.timeoutMs),
-      );
+      const timedOut = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${name} timed out after ${this.timeoutMs}ms`)), this.timeoutMs);
+      });
       await engine.prompt(prompt);
       await Promise.race([settled, timedOut]);
       return report.slice(0, 4000);
     } finally {
+      if (timer) clearTimeout(timer);
       off();
       await engine.stop().catch(() => {});
     }

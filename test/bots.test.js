@@ -1,0 +1,130 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { BotStore, BotError } from "../src/bots/bot-store.js";
+import { BotService, prepareRepo } from "../src/app/bot-service.js";
+
+const git = (cwd, args) =>
+  execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+
+function tempRoot() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), "bot-root-"));
+}
+
+class FakeEngine {
+  constructor(opts) {
+    this.opts = opts;
+    this.listeners = new Set();
+  }
+  onEvent(fn) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+  emit(event) {
+    for (const fn of this.listeners) fn(event);
+  }
+  async start() {
+    return {};
+  }
+  async prompt(text) {
+    this.lastPrompt = text;
+    this.emit({ type: "text_end", index: 0, text: `heard: ${text}` });
+    this.emit({ type: "settled", aborted: false });
+    return { disposition: "started" };
+  }
+  async stop() {}
+}
+
+function makeService(root) {
+  const engines = [];
+  const store = new BotStore({ file: path.join(root, "bots.json") });
+  const service = new BotService({
+    store,
+    allowedRoots: [root],
+    sessionRoot: path.join(root, "sessions"),
+    engineFactory: (opts) => {
+      const engine = new FakeEngine(opts);
+      engines.push(engine);
+      return engine;
+    },
+  });
+  return { store, service, engines };
+}
+
+test("adding a bot to a fresh path inits git, commits a HEAD, and keeps identity", async () => {
+  const root = tempRoot();
+  const { service, engines } = makeService(root);
+  const dir = path.join(root, "alpha");
+  const bot = await service.addBot({ name: "alpha", path: dir, identity: "You maintain alpha." });
+  assert.equal(bot.name, "alpha");
+  assert.equal(bot.identity, "You maintain alpha.");
+  assert.ok(git(dir, ["rev-parse", "--git-dir"]));
+  assert.ok(git(dir, ["rev-parse", "HEAD"])); // initial commit exists -> board can run
+  await service.send(bot.id, "hello");
+  assert.equal(engines.length, 1);
+  assert.equal(engines[0].opts.appendSystemPrompt, "You maintain alpha.");
+  assert.equal(engines[0].opts.cwd, dir);
+});
+
+test("adding a bot to an existing non-git folder snapshots its files, skipping secrets", async () => {
+  const root = tempRoot();
+  const { service } = makeService(root);
+  const dir = path.join(root, "legacy");
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, "keep.txt"), "keep\n");
+  fs.writeFileSync(path.join(dir, ".env"), "SECRET=1\n");
+  const bot = await service.addBot({ name: "legacy", path: dir });
+  const tracked = git(dir, ["ls-files"]).split("\n");
+  assert.ok(tracked.includes("keep.txt"));
+  assert.ok(!tracked.includes(".env"), ".env must not be committed");
+  assert.equal(bot.path, dir);
+});
+
+test("paths outside the allowed roots and symlink escapes are refused", async () => {
+  const root = tempRoot();
+  const { service } = makeService(root);
+  await assert.rejects(() => service.addBot({ name: "x", path: "/etc/x" }), /allowed|outside/i);
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "outside-"));
+  fs.symlinkSync(outside, path.join(root, "escape"), "dir");
+  await assert.rejects(() => service.addBot({ name: "y", path: path.join(root, "escape", "sub") }), /allowed|outside/i);
+});
+
+test("duplicate name or path is refused; bots persist across reload", async () => {
+  const root = tempRoot();
+  const { service, store } = makeService(root);
+  const a = await service.addBot({ name: "a", path: path.join(root, "a") });
+  await assert.rejects(() => service.addBot({ name: "a", path: path.join(root, "b") }), /name/);
+  await assert.rejects(() => service.addBot({ name: "b", path: a.path }), /path/);
+  const reloaded = new BotStore({ file: store.file });
+  await reloaded.load();
+  assert.equal(reloaded.listBots().length, 1);
+  assert.ok(new BotError("x") instanceof Error);
+});
+
+test("send to an unknown bot fails clearly, send returns the bot's last text", async () => {
+  const root = tempRoot();
+  const { service } = makeService(root);
+  await assert.rejects(() => service.send("nope", "hi"), /not found/);
+  const bot = await service.addBot({ name: "a", path: path.join(root, "a") });
+  const reply = await service.send(bot.id, "explain yourself");
+  assert.equal(reply, "heard: explain yourself");
+});
+
+test("prepareRepo on an existing repo is a no-op", async () => {
+  const root = tempRoot();
+  const dir = path.join(root, "repo");
+  fs.mkdirSync(dir);
+  git(dir, ["init", "-q", "-b", "main"]);
+  git(dir, ["config", "user.email", "t@e.c"]);
+  git(dir, ["config", "user.name", "T"]);
+  fs.writeFileSync(path.join(dir, "f.txt"), "f\n");
+  git(dir, ["add", "."]);
+  git(dir, ["commit", "-qm", "one"]);
+  const headBefore = git(dir, ["rev-parse", "HEAD"]);
+  const res = await prepareRepo(dir, "repo");
+  assert.equal(res.initialized, false);
+  assert.equal(git(dir, ["rev-parse", "HEAD"]), headBefore);
+});

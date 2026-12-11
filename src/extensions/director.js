@@ -126,6 +126,65 @@ export default function directorTools(pi) {
     },
   });
 
+  pi.registerTool({
+    name: "bot_add",
+    label: "Add a bot",
+    description:
+      "Add a named bot bound to a folder path (the user never needs to know about git: if the folder has no repo, one is initialized with a safe first commit). Give it an identity: who it is and what it owns.",
+    parameters: {
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        path: { type: "string" },
+        identity: { type: "string" },
+      },
+      required: ["name", "path"],
+      additionalProperties: false,
+    },
+    async execute(_toolCallId, params) {
+      const { status, body } = await call("/api/bots", jsonInit(params));
+      if (status !== 201) return result(`add bot failed (HTTP ${status}): ${body.error || ""}`);
+      return result(`bot ${body.bot.name} (${body.bot.id}) ready at ${body.bot.path}${body.bot.initialized ? " — git initialized" : ""}`);
+    },
+  });
+
+  pi.registerTool({
+    name: "bot_list",
+    label: "List bots",
+    description: "List registered bots with their paths and identities.",
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+    async execute() {
+      const { status, body } = await call("/api/bots");
+      if (status !== 200) return result(`bots unavailable (HTTP ${status}): ${body.error || ""}`);
+      const bots = body.bots || [];
+      return result(
+        bots.length
+          ? bots.map((b) => `${b.id} ${b.name} @ ${b.path}${b.identity ? ` — ${b.identity}` : ""}`).join("\n")
+          : "No bots yet. Add one with bot_add.",
+      );
+    },
+  });
+
+  pi.registerTool({
+    name: "bot_send",
+    label: "Message a bot",
+    description: "Send a message to a bot by id or name and wait for its reply.",
+    parameters: {
+      type: "object",
+      properties: {
+        bot: { type: "string" },
+        message: { type: "string" },
+      },
+      required: ["bot", "message"],
+      additionalProperties: false,
+    },
+    async execute(_toolCallId, params) {
+      const { status, body } = await call(`/api/bots/${encodeURIComponent(params.bot)}/send`, jsonInit({ message: params.message }));
+      if (status !== 200) return result(`send failed (HTTP ${status}): ${body.error || ""}`);
+      return result(body.reply || "(no reply)");
+    },
+  });
+
   pi.registerCommand("board", {
     description: "Show the board cards",
     handler: async (_args, ctx) => {

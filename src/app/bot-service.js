@@ -1,0 +1,175 @@
+// BotService: adds bots the way the user asked — by path, chat-first. The
+// director calls addBot; this owns the mechanics: path allowlist, git init
+// when the folder has none (with an initial commit so the board can run),
+// secret files kept out of that first commit, then a pi engine session
+// bound to the folder with the bot's identity as its system prompt add-on.
+
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import fs from "node:fs";
+import path from "node:path";
+import { BotError } from "../bots/bot-store.js";
+
+const execFileP = promisify(execFile);
+
+async function git(cwd, args) {
+  const { stdout } = await execFileP("git", args, { cwd, encoding: "utf8" });
+  return stdout.trim();
+}
+
+const DEFAULT_IGNORES = [".env", ".env.*", "node_modules/", "__pycache__/"];
+
+async function isRepo(dir) {
+  try {
+    await git(dir, ["rev-parse", "--git-dir"]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function hasHead(dir) {
+  try {
+    await git(dir, ["rev-parse", "HEAD"]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Make a folder board-ready: create it if missing, git-init if needed, and
+ * guarantee a HEAD commit (committing what is there, secrets excluded).
+ * @returns {Promise<{initialized: boolean, committed: boolean}>}
+ */
+export async function prepareRepo(dir, botName = "bot") {
+  fs.mkdirSync(dir, { recursive: true });
+  const initialized = !(await isRepo(dir));
+  if (initialized) {
+    await git(dir, ["init", "-q", "-b", "main"]);
+    await git(dir, ["config", "user.name", `PiDesk Bot ${botName}`]).catch(() => {});
+    await git(dir, ["config", "user.email", "bot@pidesk.local"]).catch(() => {});
+    const gitignore = path.join(dir, ".gitignore");
+    const existing = fs.existsSync(gitignore) ? fs.readFileSync(gitignore, "utf8") : "";
+    const missing = DEFAULT_IGNORES.filter((line) => !existing.split("\n").includes(line));
+    if (missing.length) {
+      fs.writeFileSync(gitignore, `${existing}${existing && !existing.endsWith("\n") ? "\n" : ""}${missing.join("\n")}\n`);
+    }
+  }
+  let committed = false;
+  if (!(await hasHead(dir))) {
+    await git(dir, ["add", "-A"]);
+    const staged = await git(dir, ["status", "--porcelain"]);
+    if (staged) {
+      await git(dir, ["commit", "-qm", "init workspace"]);
+    } else {
+      await git(dir, ["commit", "--allow-empty", "-qm", "init workspace"]);
+    }
+    committed = true;
+  }
+  return { initialized, committed };
+}
+
+export class BotService {
+  /**
+   * @param {{store: import("../bots/bot-store.js").BotStore, allowedRoots: string[],
+   *   sessionRoot: string, engineFactory: (opts: object) => object, timeoutMs?: number}} opts
+   */
+  constructor({ store, allowedRoots, sessionRoot, engineFactory, timeoutMs = 10 * 60_000 }) {
+    this.store = store;
+    this.allowedRoots = allowedRoots.map((r) => path.resolve(r));
+    this.sessionRoot = sessionRoot;
+    this.engineFactory = engineFactory;
+    this.timeoutMs = timeoutMs;
+    this.engines = new Map();
+  }
+
+  assertAllowed(rawPath) {
+    const resolved = path.resolve(String(rawPath || ""));
+    // resolve symlinks of the nearest existing ancestor, then re-append the rest
+    let existing = resolved;
+    const rest = [];
+    while (!fs.existsSync(existing)) {
+      rest.unshift(path.basename(existing));
+      const parent = path.dirname(existing);
+      if (parent === existing) break;
+      existing = parent;
+    }
+    let real = existing;
+    try {
+      real = fs.realpathSync(existing);
+    } catch {
+      // keep the lexical path
+    }
+    const candidate = path.join(real, ...rest);
+    const ok = this.allowedRoots.some((root) => candidate === root || candidate.startsWith(`${root}/`));
+    if (!ok) {
+      throw new BotError(`path is outside the allowed roots (${this.allowedRoots.join(", ")}): ${rawPath}`);
+    }
+    return candidate;
+  }
+
+  async addBot({ name, path: botPath, identity = "" }) {
+    const resolved = this.assertAllowed(botPath);
+    const bot = await this.store.createBot({ name, path: resolved, identity });
+    try {
+      const prepared = await prepareRepo(resolved, bot.name);
+      return { ...bot, ...prepared };
+    } catch (err) {
+      // registration without a usable repo would strand the bot; roll it back
+      this.store.bots = this.store.bots.filter((b) => b.id !== bot.id);
+      this.store.save();
+      throw err;
+    }
+  }
+
+  listBots() {
+    return this.store.listBots();
+  }
+
+  engineFor(bot) {
+    let engine = this.engines.get(bot.id);
+    if (engine) return engine;
+    engine = this.engineFactory({
+      name: bot.name,
+      cwd: bot.path,
+      sessionDir: path.join(this.sessionRoot, bot.id),
+      appendSystemPrompt: bot.identity || undefined,
+      tier: "standard",
+    });
+    this.engines.set(bot.id, engine);
+    return engine;
+  }
+
+  async send(idOrName, message) {
+    const bot = this.store.getBot(idOrName);
+    const engine = this.engineFor(bot);
+    let lastText = "";
+    let settle;
+    const settled = new Promise((resolve) => {
+      settle = resolve;
+    });
+    const off = engine.onEvent((event) => {
+      if (event.type === "text_end" && event.text) lastText = event.text;
+      if (event.type === "settled") settle(event);
+    });
+    let timer = null;
+    try {
+      await engine.start();
+      const timedOut = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new BotError(`bot ${bot.name} timed out`)), this.timeoutMs);
+      });
+      await engine.prompt(String(message));
+      await Promise.race([settled, timedOut]);
+      return lastText.slice(0, 8000);
+    } finally {
+      off();
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  async stopAll() {
+    for (const engine of this.engines.values()) await engine.stop().catch(() => {});
+    this.engines.clear();
+  }
+}
