@@ -13,6 +13,7 @@ import { BoardStore } from "./board/board-store.js";
 import { WorkerRunner } from "./board/worker-runner.js";
 import { BotStore } from "./bots/bot-store.js";
 import { BotService } from "./app/bot-service.js";
+import { chainForTier } from "./app/tier-models.js";
 import { execFileSync } from "node:child_process";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -113,7 +114,7 @@ const runner = new WorkerRunner({
   workRoot: path.join(dataDir, "worktrees"),
   testCommand,
   redTeam: true,
-  engineFactory: ({ name, cwd }) =>
+  engineFactory: ({ name, cwd, tier }) =>
     new PiEngine({
       name,
       cwd,
@@ -121,7 +122,7 @@ const runner = new WorkerRunner({
       bin: env.PI_BIN || "pi",
       model: routerOn ? "router/auto" : env.PI_MODEL || "",
       extension: routerOn ? path.join(here, "extensions", "auto-router.js") : null,
-      env: { HOME: env.HOME || os.homedir(), PI_ROUTER_CHAIN: routerChain },
+      env: { HOME: env.HOME || os.homedir(), PI_ROUTER_CHAIN: chainForTier(tier, env) },
     }),
 });
 const guardedRunner = {
@@ -162,7 +163,7 @@ const bots = new BotService({
       model: routerOn ? "router/auto" : env.PI_MODEL || "",
       extension: routerOn ? path.join(here, "extensions", "auto-router.js") : null,
       appendSystemPrompt: opts.appendSystemPrompt,
-      env: { HOME: env.HOME || os.homedir(), PI_ROUTER_CHAIN: routerChain },
+      env: { HOME: env.HOME || os.homedir(), PI_ROUTER_CHAIN: chainForTier(opts.tier, env) },
     }),
 });
 
