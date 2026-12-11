@@ -57,18 +57,27 @@ export class WorkerRunner {
       throw new Error(`card ${id} deps not merged: ${unmet.join(", ")}`);
     }
     const branch = `task/${id}`;
-    const baseSha = card.baseSha || (await git(this.repoDir, ["rev-parse", "main"]));
-    const worktree = path.join(this.workRoot, id);
-    fs.mkdirSync(this.workRoot, { recursive: true });
-    try {
-      await git(this.repoDir, ["worktree", "add", "-b", branch, worktree, baseSha]);
-    } catch {
-      // retry after a crash: the branch already exists, reuse it as-is
-      await git(this.repoDir, ["worktree", "add", worktree, branch]);
+    let baseSha = card.baseSha;
+    if (!baseSha) {
+      try {
+        baseSha = await git(this.repoDir, ["rev-parse", "main"]);
+      } catch {
+        baseSha = null;
+      }
     }
+    const worktree = path.join(this.workRoot, id);
+    // Claim the card first: setup failures below must land as "failed",
+    // not as an exception escaping runCard with the card stuck queued.
     await this.board.setStatus(id, "running", { branch, baseSha, worktree });
 
     try {
+      fs.mkdirSync(this.workRoot, { recursive: true });
+      try {
+        await git(this.repoDir, ["worktree", "add", "-b", branch, worktree, baseSha]);
+      } catch {
+        // retry after a crash: the branch already exists, reuse it as-is
+        await git(this.repoDir, ["worktree", "add", worktree, branch]);
+      }
       const report = await this.runAgentSession({
         name: `worker-${id}`,
         cwd: worktree,

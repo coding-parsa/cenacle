@@ -101,6 +101,7 @@ const runner = new WorkerRunner({
     }),
 });
 const guardedRunner = {
+  isBusy: () => runnerBusy,
   async runCard(id) {
     if (runnerBusy) throw new Error("another card is running");
     runnerBusy = true;

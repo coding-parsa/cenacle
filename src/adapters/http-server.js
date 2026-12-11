@@ -221,7 +221,22 @@ export function createHttpServer({
     if (runMatch) {
       if (req.method !== "POST") return methodNotAllowed(res, "POST");
       if (!runner) return sendJson(res, 404, { error: "runner unavailable" });
-      const id = decodeURIComponent(runMatch[1]);
+      let id;
+      try {
+        id = decodeURIComponent(runMatch[1]);
+      } catch {
+        return sendJson(res, 400, { error: "malformed card id" });
+      }
+      const card = board ? board.listCards().find((c) => c.id === id) : null;
+      if (board && !card) {
+        return sendJson(res, 404, { error: `card not found: ${id}` });
+      }
+      if (card && card.status !== "queued") {
+        return sendJson(res, 409, { error: `card ${id} is ${card.status}, not queued` });
+      }
+      if (typeof runner.isBusy === "function" && runner.isBusy()) {
+        return sendJson(res, 409, { error: "another card is running" });
+      }
       runner.runCard(id).catch(() => {}); // outcome lands on the board itself
       return sendJson(res, 202, { started: id });
     }

@@ -195,6 +195,16 @@ test("a worker that commits itself (clean tree) still merges", async () => {
   assert.equal(fs.readFileSync(path.join(ctx.repo, "b.txt"), "utf8"), "self\n");
 });
 
+test("a repoDir that is not a git repo fails the card instead of throwing out", async () => {
+  const ctx = fixture();
+  fs.rmSync(path.join(ctx.repo, ".git"), { recursive: true, force: true });
+  const card = await ctx.board.createCard({ title: "Doomed", goal: "g", scope: ["b.txt"] });
+  const runner = runnerFor(ctx, { worker: { onPrompt: write("b.txt", "x\n") } });
+  const result = await runner.runCard(card.id);
+  assert.equal(result.status, "failed");
+  assert.equal(ctx.board.getCard(card.id).status, "failed");
+});
+
 test("running a non-queued card throws instead of double-running", async () => {
   const ctx = fixture();
   const card = await ctx.board.createCard({ title: "Once", goal: "g", scope: ["b.txt"] });

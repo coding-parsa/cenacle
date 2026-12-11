@@ -204,6 +204,49 @@ test("board endpoints list, create and run cards", async () => {
   await server.stop();
 });
 
+test("running a missing card is 404 and a busy runner is 409", async () => {
+  const cards = [];
+  const fakeBoard = {
+    listCards: () => structuredClone(cards),
+    async createCard(input) {
+      const card = { id: "t1", status: "queued", ...input };
+      cards.push(card);
+      return structuredClone(card);
+    },
+  };
+  const fakeRunner = {
+    busy: false,
+    isBusy: () => fakeRunner.busy,
+    async runCard() {
+      return { status: "merged" };
+    },
+  };
+  const { server, url } = await makeServer(fakeService(), { board: fakeBoard, runner: fakeRunner });
+  const missing = await fetch(`${url}/api/board/cards/t404/run`, { method: "POST" });
+  assert.equal(missing.status, 404);
+  await missing.text();
+  await fakeBoard.createCard({ title: "T" });
+  fakeRunner.busy = true;
+  const busy = await fetch(`${url}/api/board/cards/t1/run`, { method: "POST" });
+  assert.equal(busy.status, 409);
+  await busy.text();
+  cards[0].status = "merged";
+  const done = await fetch(`${url}/api/board/cards/t1/run`, { method: "POST" });
+  assert.equal(done.status, 409);
+  await done.text();
+  const malformed = await fetch(`${url}/api/board/cards/%E0%A4%A/run`, { method: "POST" });
+  assert.equal(malformed.status, 400);
+  await malformed.text();
+  const badDep = await fetch(`${url}/api/board/cards`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ title: "X", goal: "g", scope: ["a.txt"], deps: ["t404"] }),
+  });
+  // the fake board does not validate deps; the real BoardStore does (400 there)
+  assert.equal(badDep.status, 201);
+  await server.stop();
+});
+
 test("a bad body is 400 and an empty message is 400", async () => {
   const { server, url } = await makeServer();
   const bad = await fetch(`${url}/api/prompt`, { method: "POST", body: "{" });
