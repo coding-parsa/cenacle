@@ -180,6 +180,20 @@ test("a save failure (read-only dir) surfaces as BoardError, not a raw fs error"
   }
 });
 
+test("two store instances on one file do not lose each other's cards", async () => {
+  const { file } = tempBoard();
+  const a = new BoardStore({ file });
+  const b = new BoardStore({ file });
+  await a.createCard(card({ title: "From A" }));
+  await b.createCard(card({ title: "From B" }));
+  await a.createCard(card({ title: "From A2" }));
+  const final = new BoardStore({ file });
+  await final.load();
+  const titles = final.listCards().map((c) => c.title).sort();
+  assert.deepEqual(titles, ["From A", "From A2", "From B"]);
+  assert.equal(new Set(final.listCards().map((c) => c.id)).size, 3);
+});
+
 test("unknown card ids throw", async () => {
   const { store } = tempBoard();
   assert.throws(() => store.getCard("t404"), /not found/);

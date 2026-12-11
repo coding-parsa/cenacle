@@ -10,6 +10,15 @@ const TERMINAL = new Set(["merged", "failed", "blocked"]);
 // the reason distinguishes a fresh failure from the one already reported.
 const keyOf = (card) => `${card.status}@${card.updatedAt}@${card.failReason || ""}`;
 
+/** One flattened line per card: titles/reasons can never smuggle extra lines into the wake prompt. */
+export function wakeMessage(cards) {
+  const oneLine = (v) => String(v ?? "").replace(/[\r\n]+/g, " ").replace(/`/g, "'").trim();
+  const lines = cards.map(
+    (c) => `${c.id} "${oneLine(c.title)}" is now ${c.status}${c.failReason ? `: ${oneLine(c.failReason)}` : ""}`,
+  );
+  return `[board update]\n${lines.join("\n")}\nDecide the next step: continue the plan, create a follow-up card, requeue, or report to the user. Do not retry a failed card more than once without new information.`;
+}
+
 export class BoardWatcher {
   constructor({ board, maxReportsPerCard = 3 }) {
     this.board = board;
@@ -20,6 +29,7 @@ export class BoardWatcher {
 
   markInitial() {
     for (const card of this.board.listCards()) {
+      if (card.wakeReports) this.counts.set(card.id, card.wakeReports);
       if (TERMINAL.has(card.status)) {
         this.seen.set(card.id, keyOf(card));
       }

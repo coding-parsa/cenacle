@@ -3,18 +3,27 @@
 // no scope overlap with anything running). Enqueue is idempotent: asking
 // for the same card twice joins the same execution.
 
+import { scopesOverlap } from "./board-store.js";
+
 export class CardScheduler {
   constructor({ board, runner, maxParallel = 3 }) {
     this.board = board;
     this.runner = runner;
     this.maxParallel = Math.max(1, maxParallel);
     this.desired = new Set(); // card ids the caller asked to run
-    this.running = new Set(); // card ids currently executing
+    this.running = new Map(); // card id -> card snapshot currently executing
     this.pending = new Map(); // id -> { promise, settle }
   }
 
   get activeCount() {
     return this.running.size;
+  }
+
+  overlapsRunning(card) {
+    for (const other of this.running.values()) {
+      if (scopesOverlap(card.scope || [], other.scope || [])) return true;
+    }
+    return false;
   }
 
   enqueue(id) {
@@ -63,10 +72,10 @@ export class CardScheduler {
     while (this.running.size < this.maxParallel) {
       const next = this.board
         .nextRunnable()
-        .find((c) => this.desired.has(c.id) && !this.running.has(c.id));
+        .find((c) => this.desired.has(c.id) && !this.running.has(c.id) && !this.overlapsRunning(c));
       if (!next) return;
       const id = next.id;
-      this.running.add(id);
+      this.running.set(id, next);
       (async () => {
         let result;
         try {

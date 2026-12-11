@@ -23,7 +23,7 @@ const TRANSITIONS = {
   merged: [],
 };
 
-const scopesOverlap = (a, b) => {
+export const scopesOverlap = (a, b) => {
   const norm = (p) => String(p).replace(/\/+$/, "");
   return a.some((x) =>
     b.some((y) => {
@@ -88,15 +88,47 @@ export class BoardStore {
     for (const card of this.cards) visit(card.id, []);
   }
 
-  save() {
+  save({ merge = true } = {}) {
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
+      if (merge) this.cards = this.mergedWithDisk();
       const tmp = `${this.file}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify({ cards: this.cards }, null, 2));
       fs.renameSync(tmp, this.file);
     } catch (err) {
+      if (err instanceof BoardError) throw err;
       throw new BoardError(`board save failed: ${err.message}`, { cause: err });
     }
+  }
+
+  /**
+   * Another process may have written since our load. Union both card sets
+   * by id (newer updatedAt wins per card) so neither side loses work.
+   */
+  mergedWithDisk() {
+    let disk = [];
+    try {
+      const parsed = JSON.parse(fs.readFileSync(this.file, "utf8"));
+      if (parsed && Array.isArray(parsed.cards)) disk = parsed.cards;
+    } catch {
+      return this.cards; // missing/unreadable: our in-memory state wins
+    }
+    const byId = new Map(disk.map((c) => [c.id, c]));
+    for (const card of this.cards) {
+      const existing = byId.get(card.id);
+      if (!existing || (card.updatedAt || 0) >= (existing.updatedAt || 0)) byId.set(card.id, card);
+    }
+    const memoryIds = new Set(this.cards.map((c) => c.id));
+    return [
+      ...this.cards.map((c) => byId.get(c.id)),
+      ...disk.filter((c) => !memoryIds.has(c.id)),
+    ];
+  }
+
+  /** Re-read disk state so ids and statuses are never stale across processes. */
+  async refresh() {
+    this.loaded = false;
+    await this.load();
   }
 
   nextSeq() {
@@ -109,7 +141,7 @@ export class BoardStore {
   }
 
   async createCard(input = {}) {
-    if (!this.loaded) await this.load();
+    await this.refresh();
     const {
       title, goal, scope, deps = [], tier = "standard", type = "task", baseSha = null,
       acceptance = [], verifyCommand = null, botId = null,
@@ -174,13 +206,13 @@ export class BoardStore {
   }
 
   async reset() {
-    if (!this.loaded) await this.load();
     this.cards = [];
-    this.save();
+    this.save({ merge: false });
+    this.loaded = true;
   }
 
   async setStatus(id, status, fields = {}) {
-    if (!this.loaded) await this.load();
+    await this.refresh();
     const card = this.cards.find((c) => c.id === id);
     if (!card) throw new BoardError(`card not found: ${id}`);
     const allowed = TRANSITIONS[card.status] || [];
@@ -196,7 +228,7 @@ export class BoardStore {
 
   /** Cards left "running" by a dead process become blocked, never silently resumed. */
   async sweepRunning(reason) {
-    if (!this.loaded) await this.load();
+    await this.refresh();
     const swept = [];
     for (const card of this.cards) {
       if (card.status !== "running") continue;
@@ -211,7 +243,7 @@ export class BoardStore {
 
   /** Bookkeeping fields without a status transition (review rounds etc). */
   async updateCard(id, fields = {}) {
-    if (!this.loaded) await this.load();
+    await this.refresh();
     const card = this.cards.find((c) => c.id === id);
     if (!card) throw new BoardError(`card not found: ${id}`);
     Object.assign(card, fields, { updatedAt: this.now() });

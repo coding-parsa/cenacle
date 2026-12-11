@@ -91,7 +91,7 @@ export class BotService {
     const bot = this.store.getBot(idOrName);
     let session = this.transcripts.get(bot.id);
     if (!session) {
-      session = new ChatSession();
+      session = new ChatSession({ maxMessages: 200 });
       this.transcripts.set(bot.id, session);
     }
     return session.snapshot();
@@ -168,7 +168,7 @@ export class BotService {
     this.engines.set(bot.id, engine);
     let session = this.transcripts.get(bot.id);
     if (!session) {
-      session = new ChatSession();
+      session = new ChatSession({ maxMessages: 200 });
       this.transcripts.set(bot.id, session);
     }
     engine.onEvent((event) => session.apply(event));

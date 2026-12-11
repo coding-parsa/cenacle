@@ -47,10 +47,14 @@ export class BotStore {
   }
 
   save() {
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    const tmp = `${this.file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ bots: this.bots }, null, 2));
-    fs.renameSync(tmp, this.file);
+    try {
+      fs.mkdirSync(path.dirname(this.file), { recursive: true });
+      const tmp = `${this.file}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify({ bots: this.bots }, null, 2));
+      fs.renameSync(tmp, this.file);
+    } catch (err) {
+      throw new BotError(`bots save failed: ${err.message}`, { cause: err });
+    }
   }
 
   nextSeq() {

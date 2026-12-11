@@ -17,6 +17,17 @@ async function git(cwd, args) {
   return stdout.trim();
 }
 
+const sumUsage = (a, b) => {
+  if (!a) return b || null;
+  if (!b) return a;
+  return {
+    input: (a.input || 0) + (b.input || 0),
+    output: (a.output || 0) + (b.output || 0),
+    total: (a.total || 0) + (b.total || 0),
+    cost: (a.cost || 0) + (b.cost || 0),
+  };
+};
+
 const hasConflictMarkers = (dir, files) =>
   files.some((file) => {
     try {
@@ -101,6 +112,7 @@ export class WorkerRunner {
     const train = this.trainFor(card, repoDir);
     let round = card.reviewRound || 0;
     let previousKeys = card.reviewKeys || [];
+    let usage = null;
     const startedAt = Date.now();
     for (;;) {
       const findings = [];
@@ -113,7 +125,7 @@ export class WorkerRunner {
       if (this.redTeam) {
         const beforeSha = await git(worktree, ["rev-parse", "HEAD"]).catch(() => "");
         const beforeStatus = await git(worktree, ["status", "--porcelain"]).catch(() => "");
-        const { report } = await this.runAgentSession({
+        const { report, stats: redStats } = await this.runAgentSession({
           name: `redteam-${card.id}`,
           cwd: worktree,
           tier: card.tier,
@@ -125,6 +137,7 @@ export class WorkerRunner {
           ].join("\n"),
         });
         findings.push(...this.parseFindings(report));
+        usage = sumUsage(usage, redStats);
         const afterSha = await git(worktree, ["rev-parse", "HEAD"]).catch(() => "");
         const afterStatus = await git(worktree, ["status", "--porcelain"]).catch(() => "");
         if (afterSha !== beforeSha || afterStatus !== beforeStatus) {
@@ -151,15 +164,16 @@ export class WorkerRunner {
         reviewKeys: decision.blockingKeys,
         reviewFindings: deduped,
       });
-      if (decision.action === "pass") return { ok: true, findings: deduped };
-      if (decision.action === "escalate") return { ok: false, reason: decision.reason, findings: deduped };
+      if (decision.action === "pass") return { ok: true, findings: deduped, usage };
+      if (decision.action === "escalate") return { ok: false, reason: decision.reason, findings: deduped, usage };
       const blocking = deduped.filter((f) => decision.blockingKeys.includes(f.key));
-      await this.runAgentSession({
+      const { stats: fixStats } = await this.runAgentSession({
         name: `worker-${card.id}`,
         cwd: worktree,
         tier: card.tier,
         prompt: this.workerPrompt(card, blocking),
       });
+      usage = sumUsage(usage, fixStats);
       const dirty = await git(worktree, ["status", "--porcelain"]);
       if (dirty) {
         await git(worktree, ["add", "-A"]);
@@ -240,6 +254,8 @@ export class WorkerRunner {
       }
 
       const review = await this.reviewLoop(card, worktree, repoDir);
+      let totalUsage = sumUsage(workerStats, review.usage);
+      if (totalUsage) await this.board.updateCard(id, { usage: totalUsage }).catch(() => {});
       if (!review.ok) {
         const detail = review.findings
           .filter((f) => f.severity === "blocking")
@@ -279,10 +295,12 @@ export class WorkerRunner {
       // conflict -> phase B merger agent
       const resolved = await this.runMerger(card, merge, repoDir);
       if (resolved) {
+        totalUsage = sumUsage(totalUsage, resolved.stats);
+        if (totalUsage) await this.board.updateCard(id, { usage: totalUsage }).catch(() => {});
         await this.board.setStatus(id, "review", { report });
         await this.board.setStatus(id, "merged", { report });
         await git(repoDir, ["branch", "-D", branch]).catch(() => {});
-        return { status: "merged", via: "merger", mergeCommit: resolved };
+        return { status: "merged", via: "merger", mergeCommit: resolved.mergeCommit };
       }
       await this.escalate(card, "merge-conflict", merge.conflictedFiles, `unresolvable conflicts in: ${merge.conflictedFiles.join(", ")}`);
       return { status: "blocked", reason: "merge-conflict" };
@@ -311,7 +329,7 @@ export class WorkerRunner {
         conflicted = true;
       }
       if (!conflicted) return null;
-      await this.runAgentSession({
+      const { stats: mergerStats } = await this.runAgentSession({
         name: `merger-${card.id}`,
         cwd: dir,
         tier: card.tier,
@@ -352,7 +370,7 @@ export class WorkerRunner {
       if (current === "main" && !dirty) {
         await git(repoDir, ["reset", "--hard", "-q", mergeCommit]).catch(() => {});
       }
-      return mergeCommit;
+      return { mergeCommit, stats: mergerStats };
     } catch {
       return null;
     } finally {

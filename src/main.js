@@ -12,7 +12,7 @@ import { ChatService } from "./app/chat-service.js";
 import { BoardStore } from "./board/board-store.js";
 import { WorkerRunner } from "./board/worker-runner.js";
 import { CardScheduler } from "./board/scheduler.js";
-import { BoardWatcher } from "./app/board-watcher.js";
+import { BoardWatcher, wakeMessage } from "./app/board-watcher.js";
 import { BotStore } from "./bots/bot-store.js";
 import { BotService } from "./app/bot-service.js";
 import { chainForTier } from "./app/tier-models.js";
@@ -150,12 +150,10 @@ const boardWatchTimer = setInterval(() => {
   if (service.snapshot().status === "working") return; // director is already reacting in-turn
   const fresh = watcher.scan();
   if (!fresh.length) return;
-  const lines = fresh.map((c) => `${c.id} "${c.title}" is now ${c.status}${c.failReason ? `: ${c.failReason}` : ""}`);
-  service
-    .prompt(
-      `[board update]\n${lines.join("\n")}\nDecide the next step: continue the plan, create a follow-up card, requeue, or report to the user. Do not retry a failed card more than once without new information.`,
-    )
-    .catch(() => {});
+  for (const card of fresh) {
+    board.updateCard(card.id, { wakeReports: (card.wakeReports || 0) + 1 }).catch(() => {});
+  }
+  service.prompt(wakeMessage(fresh)).catch(() => {});
 }, 3000);
 boardWatchTimer.unref?.();
 const getBaseSha = async () => {

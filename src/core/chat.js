@@ -8,8 +8,9 @@ export class ChatSession {
   /**
    * @param {{now?: () => number}} [opts]
    */
-  constructor({ now = Date.now } = {}) {
+  constructor({ now = Date.now, maxMessages = Infinity } = {}) {
     this.now = now;
+    this.maxMessages = maxMessages;
     /** @type {"idle"|"working"|"error"} */
     this.status = "idle";
     /** @type {Array<object>} */
@@ -23,6 +24,14 @@ export class ChatSession {
     return `m${++this.seq}`;
   }
 
+  trim() {
+    while (this.messages.length > this.maxMessages) {
+      const oldest = this.messages.findIndex((m) => m.id !== this.currentId);
+      if (oldest < 0) break;
+      this.messages.splice(oldest, 1);
+    }
+  }
+
   /** The message the next assistant block belongs to, created on demand. */
   currentMessage() {
     let message = this.messages.find((m) => m.id === this.currentId);
@@ -30,6 +39,7 @@ export class ChatSession {
       message = { id: this.nextId(), role: "assistant", at: this.now(), blocks: [] };
       this.messages.push(message);
       this.currentId = message.id;
+      this.trim();
     }
     return message;
   }
@@ -50,6 +60,7 @@ export class ChatSession {
     // A steer rides beside the running turn; it must not close the assistant
     // message the deltas are still landing in.
     if (kind !== "steer") this.currentId = null;
+    this.trim();
     return message;
   }
 
