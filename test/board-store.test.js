@@ -169,6 +169,17 @@ test("a card can be bound to a bot and the binding persists", async () => {
   assert.equal(plain.botId, null);
 });
 
+test("a save failure (read-only dir) surfaces as BoardError, not a raw fs error", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "board-ro-"));
+  const store = new BoardStore({ file: path.join(dir, "board.json") });
+  fs.chmodSync(dir, 0o555);
+  try {
+    await assert.rejects(() => store.createCard(card()), (err) => err instanceof BoardError);
+  } finally {
+    fs.chmodSync(dir, 0o755);
+  }
+});
+
 test("unknown card ids throw", async () => {
   const { store } = tempBoard();
   assert.throws(() => store.getCard("t404"), /not found/);

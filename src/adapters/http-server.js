@@ -252,7 +252,7 @@ export function createHttpServer({
         const result = await service.switchSession(body.file);
         return sendJson(res, 200, { ok: true, cancelled: !!result.cancelled });
       } catch (err) {
-        return sendJson(res, 400, { error: err.message });
+        return sendJson(res, /busy/.test(err.message) ? 409 : 400, { error: err.message });
       }
     }
     if (pathname === "/api/board") {
@@ -343,7 +343,7 @@ export function createHttpServer({
         if (!result.cancelled && onSessionReset) await onSessionReset();
         return sendJson(res, 200, { ok: true, cancelled: !!result.cancelled });
       } catch (err) {
-        return sendJson(res, 500, { error: err.message });
+        return sendJson(res, /busy/.test(err.message) ? 409 : 500, { error: err.message });
       }
     }
     if (pathname === "/api/abort") {

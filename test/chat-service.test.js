@@ -337,6 +337,13 @@ test("switchSession resets the transcript and replays the target history", async
   assert.deepEqual(service.listSessions(), [{ file: "/tmp/s.jsonl", id: "s1", name: "Alpha", messages: 3 }]);
 });
 
+test("newSession and switchSession refuse while a turn is running", async () => {
+  const { service } = make();
+  service.receive({ type: "turn_started" });
+  await assert.rejects(() => service.newSession(), /busy/);
+  await assert.rejects(() => service.switchSession("/tmp/s.jsonl"), /busy/);
+});
+
 test("abort is forwarded to the engine", async () => {
   const { engine, service } = make();
   await service.abort();

@@ -449,6 +449,24 @@ test("worker token usage is recorded on the card", async () => {
   assert.deepEqual(ctx.board.getCard(card.id).usage, { input: 1200, output: 300, total: 1500, cost: 0.42 });
 });
 
+test("stopAll stops in-flight worker engines (server shutdown)", async () => {
+  const ctx = fixture();
+  const card = await ctx.board.createCard({ title: "Long", goal: "g", scope: ["b.txt"] });
+  let engineRef = null;
+  const runner = runnerFor(ctx, {});
+  runner.timeoutMs = 300;
+  runner.engineFactory = (opts) => {
+    engineRef = new FakeEngine({ behavior: { neverSettle: true }, cwd: opts.cwd });
+    return engineRef;
+  };
+  const running = runner.runCard(card.id);
+  await new Promise((r) => setTimeout(r, 50));
+  await runner.stopAll();
+  assert.equal(engineRef.stopped, true);
+  const result = await running;
+  assert.equal(result.status, "failed");
+});
+
 test("running a non-queued card throws instead of double-running", async () => {
   const ctx = fixture();
   const card = await ctx.board.createCard({ title: "Once", goal: "g", scope: ["b.txt"] });

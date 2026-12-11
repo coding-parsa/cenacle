@@ -44,6 +44,7 @@ export class WorkerRunner {
     this.timeoutMs = timeoutMs;
     this.redTeam = redTeam;
     this.reviewBudgetMs = reviewBudgetMs;
+    this.activeEngines = new Set();
     this.train = new MergeTrain({ repoDir, testCommand });
     this.resolveRepoDir = resolveRepoDir || (async () => repoDir);
   }
@@ -374,9 +375,17 @@ export class WorkerRunner {
     return escalation;
   }
 
+  /** Stop every in-flight worker/merger/red-team engine (server shutdown). */
+  async stopAll() {
+    const engines = [...this.activeEngines];
+    this.activeEngines.clear();
+    await Promise.all(engines.map((e) => e.stop().catch(() => {})));
+  }
+
   /** Run one engine session to settled; returns {report, stats}. */
   async runAgentSession({ name, cwd, tier, prompt }) {
     const engine = this.engineFactory({ name, cwd, tier });
+    this.activeEngines.add(engine);
     let report = "";
     let settle;
     const settled = new Promise((resolve) => {
@@ -413,6 +422,7 @@ export class WorkerRunner {
     } finally {
       if (timer) clearTimeout(timer);
       off();
+      this.activeEngines.delete(engine);
       await engine.stop().catch(() => {});
     }
   }

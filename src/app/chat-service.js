@@ -255,8 +255,15 @@ export class ChatService {
     return this.engine.listSessions ? this.engine.listSessions() : [];
   }
 
+  assertIdle(action) {
+    if (this.session.status === "working") {
+      throw new Error(`agent is busy — stop the current turn before ${action}`);
+    }
+  }
+
   /** Switch to another stored session; pi may cancel (extension veto). */
   async switchSession(file) {
+    this.assertIdle("switching sessions");
     const result = await this.engine.switchSession(file);
     if (result && result.cancelled) return { cancelled: true };
     this.pendingSteers = [];
@@ -271,6 +278,7 @@ export class ChatService {
 
   /** Start a fresh pi session. The old transcript stays on disk in pi's session file. */
   async newSession() {
+    this.assertIdle("starting a new session");
     const result = await this.engine.newSession();
     if (result && result.cancelled) return { cancelled: true };
     this.pendingSteers = [];

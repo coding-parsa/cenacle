@@ -199,6 +199,7 @@ async function shutdown(signal) {
   shuttingDown = true;
   console.log(`pidesk-mini stopping (${signal})`);
   await app.stop();
+  await runner.stopAll().catch(() => {});
   await bots.stopAll().catch(() => {});
   await service.stop();
   process.exit(0);
