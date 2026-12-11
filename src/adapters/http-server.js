@@ -333,8 +333,8 @@ export function createHttpServer({
       let body = {};
       try {
         body = await readJson(req, bodyLimit);
-      } catch {
-        body = {};
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.message });
       }
       const result = await onPublishCard(card, body);
       return sendJson(res, result.ok ? 200 : 400, { ok: result.ok, result });

@@ -594,6 +594,45 @@ test("a report-deliverable card merges on the worker's report, no commits needed
   assert.equal(git(ctx.repo, ["rev-parse", "main"]), git(ctx.repo, ["rev-parse", "main"])); // unchanged base
 });
 
+test("budget is cumulative across the worker and fix rounds, not per session", async () => {
+  const ctx = fixture();
+  const card = await ctx.board.createCard({ title: "Cumulative", goal: "g", scope: ["b.txt"], maxTokens: 100 });
+  let workerSessions = 0;
+  const runner = runnerFor(ctx, {});
+  runner.redTeam = true;
+  runner.budgetPollMs = 10;
+  runner.timeoutMs = 3000;
+  runner.engineFactory = (opts) => {
+    const isRed = opts.name.startsWith("redteam");
+    const engine = new FakeEngine({
+      behavior: {
+        neverSettle: !isRed ? undefined : false,
+        onPrompt: async (cwd) => {
+          if (isRed) return;
+          workerSessions += 1;
+          fs.writeFileSync(path.join(cwd, "b.txt"), `round${workerSessions}\n`);
+        },
+        get report() {
+          return isRed ? findingsReport([{ key: "always", severity: "blocking", reproduced: true }]) : "done";
+        },
+        usage: isRed ? { tokens: { input: 0, output: 0, total: 0 }, cost: 0 } : { tokens: { input: 80, output: 0, total: 80 }, cost: 0 },
+      },
+      cwd: opts.cwd,
+    });
+    if (!isRed) {
+      engine.abort = async () => {
+        engine.emit({ type: "settled", aborted: true });
+      };
+    }
+    return engine;
+  };
+  const result = await runner.runCard(card.id);
+  // round 1 spends 80 (under 100), red team blocks, fix round would push
+  // the cumulative total to 160 > 100 -> budget abort, not another loop
+  assert.equal(result.status, "failed");
+  assert.match(ctx.board.getCard(card.id).failReason, /budget/);
+});
+
 test("running a non-queued card throws instead of double-running", async () => {
   const ctx = fixture();
   const card = await ctx.board.createCard({ title: "Once", goal: "g", scope: ["b.txt"] });

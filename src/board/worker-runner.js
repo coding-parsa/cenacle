@@ -164,11 +164,11 @@ export class WorkerRunner {
    * reviewer agent. Blocking findings loop back to the worker under
    * decideReviewLoop's policy; advisory findings never block.
    */
-  async reviewLoop(card, worktree, repoDir = this.repoDir, contextText = "", reportText = "") {
+  async reviewLoop(card, worktree, repoDir = this.repoDir, contextText = "", reportText = "", initialUsage = null) {
     const train = this.trainFor(card, repoDir);
     let round = card.reviewRound || 0;
     let previousKeys = card.reviewKeys || [];
-    let usage = null;
+    let usage = initialUsage;
     const startedAt = Date.now();
     for (;;) {
       const findings = [];
@@ -183,6 +183,8 @@ export class WorkerRunner {
         const beforeStatus = await git(worktree, ["status", "--porcelain"]).catch(() => "");
         const { report, stats: redStats } = await this.runAgentSession({
           name: `redteam-${card.id}`,
+          budget: this.budgetOf(card),
+          budgetBase: usage,
           cwd: worktree,
           tier: card.tier,
           prompt: [
@@ -230,6 +232,7 @@ export class WorkerRunner {
         tier: card.tier,
         prompt: this.workerPrompt(card, blocking, contextText),
         budget: this.budgetOf(card),
+        budgetBase: usage,
       });
       usage = sumUsage(usage, fixStats);
       const dirty = await git(worktree, ["status", "--porcelain"]);
@@ -314,8 +317,8 @@ export class WorkerRunner {
         return { status: "failed", reason: "no-commits" };
       }
 
-      const review = await this.reviewLoop(card, worktree, repoDir, contextText, report);
-      let totalUsage = sumUsage(workerStats, review.usage);
+      const review = await this.reviewLoop(card, worktree, repoDir, contextText, report, workerStats);
+      let totalUsage = review.usage || workerStats;
       if (totalUsage) await this.board.updateCard(id, { usage: totalUsage }).catch(() => {});
       if (!review.ok) {
         const detail = review.findings
@@ -362,7 +365,7 @@ export class WorkerRunner {
         return { status: "blocked", reason: "tests-failed" };
       }
       // conflict -> phase B merger agent
-      const resolved = await this.runMerger(card, merge, repoDir);
+      const resolved = await this.runMerger(card, merge, repoDir, totalUsage);
       if (resolved) {
         totalUsage = sumUsage(totalUsage, resolved.stats);
         if (totalUsage) await this.board.updateCard(id, { usage: totalUsage }).catch(() => {});
@@ -388,7 +391,7 @@ export class WorkerRunner {
   }
 
   /** Phase B: a fresh agent session inside a conflicted merge worktree. */
-  async runMerger(card, merge, repoDir = this.repoDir) {
+  async runMerger(card, merge, repoDir = this.repoDir, budgetBase = null) {
     const dir = fs.mkdtempSync(path.join(this.workRoot, "..", "merger-"));
     try {
       await git(repoDir, ["worktree", "add", "--detach", dir, "main"]);
@@ -403,6 +406,8 @@ export class WorkerRunner {
         name: `merger-${card.id}`,
         cwd: dir,
         tier: card.tier,
+        budget: this.budgetOf(card),
+        budgetBase,
         prompt: [
           `You are resolving a merge conflict for card ${card.id} (${card.title}).`,
           `Branch ${merge.branch} is being merged into main. Conflicted files: ${merge.conflictedFiles.join(", ")}`,
@@ -489,7 +494,7 @@ export class WorkerRunner {
   }
 
   /** Run one engine session to settled; returns {report, stats}. */
-  async runAgentSession({ name, cwd, tier, prompt, budget = null }) {
+  async runAgentSession({ name, cwd, tier, prompt, budget = null, budgetBase = null }) {
     const engine = this.engineFactory({ name, cwd, tier });
     this.activeEngines.add(engine);
     let report = "";
@@ -512,6 +517,7 @@ export class WorkerRunner {
         timer = setTimeout(() => reject(new Error(`${name} timed out after ${this.timeoutMs}ms`)), this.timeoutMs);
       });
       await engine.prompt(prompt);
+      let budgetError = null;
       const budgetWatcher = budget
         ? (async () => {
             while (!settledDone) {
@@ -521,16 +527,20 @@ export class WorkerRunner {
               const raw = await engine.sessionStats().catch(() => null);
               const tokens = raw?.tokens?.total ?? 0;
               const cost = raw?.cost ?? 0;
-              if (tokens > budget.maxTokens || cost > budget.maxCost) {
-                await engine.abort?.().catch(() => {});
-                throw new Error(
-                  `budget exceeded: tokens ${tokens} (max ${budget.maxTokens}), cost ${cost} (max ${budget.maxCost})`,
+              const totalTokens = tokens + (budgetBase?.total || 0);
+              const totalCost = cost + (budgetBase?.cost || 0);
+              if (totalTokens > budget.maxTokens || totalCost > budget.maxCost) {
+                budgetError = new Error(
+                  `budget exceeded: tokens ${totalTokens} (max ${budget.maxTokens}), cost ${totalCost} (max ${budget.maxCost})`,
                 );
+                await engine.abort?.().catch(() => {});
+                throw budgetError;
               }
             }
           })()
         : new Promise(() => {});
       await Promise.race([settled, timedOut, budgetWatcher]);
+      if (budgetError) throw budgetError;
       let stats = null;
       if (typeof engine.sessionStats === "function") {
         try {
@@ -544,6 +554,15 @@ export class WorkerRunner {
           };
         } catch {
           stats = null;
+        }
+      }
+      if (budget && stats) {
+        const totalTokens = stats.total + (budgetBase?.total || 0);
+        const totalCost = stats.cost + (budgetBase?.cost || 0);
+        if (totalTokens > budget.maxTokens || totalCost > budget.maxCost) {
+          throw new Error(
+            `budget exceeded: tokens ${totalTokens} (max ${budget.maxTokens}), cost ${totalCost} (max ${budget.maxCost})`,
+          );
         }
       }
       return { report: report.slice(0, 4000), stats };

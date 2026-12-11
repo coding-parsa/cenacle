@@ -439,6 +439,21 @@ test("a bot-bound card whose bot repo has no HEAD gets no baseSha fallback", asy
   await server.stop();
 });
 
+test("publish with a malformed body is 400 and never publishes", async () => {
+  let published = 0;
+  const { server, url } = await makeServer(fakeService(), {
+    board: { listCards: () => [{ id: "t1", status: "merged", branch: "task/t1" }] },
+    onPublishCard: async () => {
+      published += 1;
+      return { ok: true };
+    },
+  });
+  const res = await fetch(`${url}/api/board/cards/t1/publish`, { method: "POST", body: "{not json" });
+  assert.equal(res.status, 400);
+  assert.equal(published, 0);
+  await server.stop();
+});
+
 test("a bad body is 400 and an empty message is 400", async () => {
   const { server, url } = await makeServer();
   const bad = await fetch(`${url}/api/prompt`, { method: "POST", body: "{" });
