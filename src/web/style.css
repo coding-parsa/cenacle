@@ -159,18 +159,46 @@ button:hover { border-color: var(--accent); }
 .control select:hover { border-color: var(--accent); }
 .control select:focus { outline: none; border-color: var(--accent); }
 .control select:disabled { opacity: 0.5; cursor: default; }
-.control input[type="search"] {
+.combo { position: relative; display: inline-flex; }
+.combo input {
   background: var(--panel);
   color: var(--text);
   border: 1px solid var(--line);
   border-radius: 6px;
-  padding: 3px 6px;
+  padding: 3px 8px;
   font: inherit;
   font-size: 12px;
-  width: 110px;
+  width: 260px;
 }
-.control input[type="search"]:focus { outline: none; border-color: var(--accent); }
-.count { color: var(--dim); font-size: 11px; min-width: 48px; }
+.combo input:focus { outline: none; border-color: var(--accent); }
+#model-list {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 320px;
+  max-width: min(520px, 90vw);
+  max-height: 280px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+.combo-count { font-size: 11px; color: var(--dim); padding: 2px 8px; }
+.combo-item {
+  padding: 4px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.combo-item.active { background: #1d2735; }
+.combo-item.current { color: var(--accent); }
 #input {
   flex: 1;
   resize: none;

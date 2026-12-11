@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { blockView, filterModels, messageView, modelChoices, modelOptions, statusView, thinkingOptions, toolSummary, viewModel } from "../src/web/render.js";
+import { blockView, comboView, filterModels, messageView, modelChoices, moveIndex, statusView, thinkingOptions, toolSummary, viewModel } from "../src/web/render.js";
 
 test("status view names the three states", () => {
   assert.equal(statusView("idle").label, "idle");
@@ -76,18 +76,36 @@ test("modelChoices keeps the current model visible even when filtered out", () =
   assert.deepEqual(modelChoices(models, selection, "zzz").map((m) => m.id), ["current"]);
 });
 
-test("model options are provider-qualified and mark the selection", () => {
-  const list = modelOptions(
-    [
-      { provider: "a", id: "m1", name: "M One" },
-      { provider: "b", id: "m2" },
-    ],
-    { model: { provider: "b", id: "m2" } },
-  );
-  assert.deepEqual(list.map((option) => option.value), ["a/m1", "b/m2"]);
-  assert.equal(list[0].label, "M One · a");
-  assert.equal(list[0].selected, false);
-  assert.equal(list[1].selected, true);
+test("comboView marks the count, the active row and the current model", () => {
+  const models = [
+    { provider: "a", id: "m1", name: "M One" },
+    { provider: "b", id: "m2" },
+  ];
+  const view = comboView(models, { model: { provider: "b", id: "m2" } }, "", 0);
+  assert.equal(view.count, 2);
+  assert.equal(view.total, 2);
+  assert.equal(view.items[0].active, true);
+  assert.equal(view.items[0].label, "M One · a");
+  assert.equal(view.items[1].current, true);
+  assert.equal(view.items[1].active, false);
+});
+
+test("comboView filters but never hides the current model", () => {
+  const models = [
+    { provider: "a", id: "current" },
+    { provider: "b", id: "other" },
+  ];
+  const selection = { model: { provider: "a", id: "current" } };
+  const view = comboView(models, selection, "other", 1);
+  assert.deepEqual(view.items.map((item) => item.modelId), ["current", "other"]);
+  assert.equal(view.items[1].active, true);
+});
+
+test("moveIndex wraps in both directions and handles an empty list", () => {
+  assert.equal(moveIndex(-1, 1, 3), 0);
+  assert.equal(moveIndex(0, -1, 3), 2);
+  assert.equal(moveIndex(2, 1, 3), 0);
+  assert.equal(moveIndex(0, 1, 0), -1);
 });
 
 test("thinking options mark the current level", () => {

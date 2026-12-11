@@ -66,16 +66,30 @@ export function modelChoices(models = [], selection = null, query = "") {
   return filtered;
 }
 
-/** Provider-qualified options for the model picker, with the current one marked. */
-export function modelOptions(models = [], selection = null) {
-  const current = selection && selection.model ? `${selection.model.provider}/${selection.model.id}` : "";
-  return (models || []).map((model) => ({
-    value: `${model.provider}/${model.id}`,
-    label: `${model.name || model.id} · ${model.provider}`,
-    provider: model.provider,
-    modelId: model.id,
-    selected: `${model.provider}/${model.id}` === current,
-  }));
+/** Keyboard movement over a list; wraps, and answers -1 for an empty list. */
+export function moveIndex(index, delta, length) {
+  if (length <= 0) return -1;
+  return (index + delta + length) % length;
+}
+
+/** The searchable model combobox: filtered rows with count, active and current marks. */
+export function comboView(models = [], selection = null, query = "", activeIndex = -1) {
+  const choices = modelChoices(models, selection, query);
+  return {
+    count: choices.length,
+    total: (models || []).length,
+    items: choices.map((model, index) => ({
+      label: `${model.name || model.id} · ${model.provider}`,
+      provider: model.provider,
+      modelId: model.id,
+      active: index === activeIndex,
+      current:
+        !!selection &&
+        !!selection.model &&
+        selection.model.provider === model.provider &&
+        selection.model.id === model.id,
+    })),
+  };
 }
 
 /** Options for the thinking picker, with the current level marked. */

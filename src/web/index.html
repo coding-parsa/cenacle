@@ -16,11 +16,13 @@
     <main id="log" aria-live="polite"></main>
     <form id="composer">
       <div id="controls">
-        <label class="control">model
-          <input id="model-filter" type="search" placeholder="search…" aria-label="search models" />
-          <select id="model-select" aria-label="model"></select>
-          <span id="model-count" class="count"></span>
-        </label>
+        <div class="control">
+          <label for="model-input">model</label>
+          <span class="combo">
+            <input id="model-input" type="text" role="combobox" aria-expanded="false" aria-controls="model-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="search models…" />
+            <ul id="model-list" role="listbox" hidden></ul>
+          </span>
+        </div>
         <label class="control">thinking
           <select id="thinking-select" aria-label="thinking level"></select>
         </label>

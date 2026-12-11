@@ -1,7 +1,7 @@
 // The UI is a projection: the server owns the conversation and pushes a
 // snapshot after every change. Nothing here decides what a message means.
 
-import { modelChoices, modelOptions, thinkingOptions, viewModel } from "./render.js";
+import { comboView, moveIndex, thinkingOptions, viewModel } from "./render.js";
 
 const log = document.getElementById("log");
 const input = document.getElementById("input");
@@ -9,10 +9,9 @@ const composer = document.getElementById("composer");
 const statusEl = document.getElementById("status");
 const stopBtn = document.getElementById("stop");
 const conn = document.getElementById("conn");
-const modelSelect = document.getElementById("model-select");
+const modelInput = document.getElementById("model-input");
+const modelList = document.getElementById("model-list");
 const thinkingSelect = document.getElementById("thinking-select");
-const modelFilter = document.getElementById("model-filter");
-const modelCount = document.getElementById("model-count");
 
 let pinned = true;
 
@@ -104,44 +103,77 @@ input.addEventListener("keydown", (event) => {
 
 stopBtn.addEventListener("click", () => fetch("/api/abort", { method: "POST" }));
 
-// Model and thinking pickers: the server owns the truth, we only project it.
-function fillSelect(select, items) {
-  select.replaceChildren();
-  for (const item of items) {
-    const option = document.createElement("option");
-    option.value = item.value;
-    option.textContent = item.label;
-    option.title = item.label;
-    option.selected = item.selected;
-    if (item.provider) option.dataset.provider = item.provider;
-    if (item.modelId) option.dataset.modelId = item.modelId;
-    select.append(option);
-  }
-  select.disabled = items.length === 0;
-}
-
-async function loadOptions() {
-  const response = await fetch("/api/options").catch(() => null);
-  if (!response || !response.ok) {
-    modelSelect.disabled = true;
-    thinkingSelect.disabled = true;
-    return;
-  }
-  const data = await response.json();
-  modelData = { models: data.models || [], selection: data.selection || null };
-  paintModels();
-  fillSelect(thinkingSelect, thinkingOptions(data.levels, data.selection));
-}
+// ---- model and thinking pickers -------------------------------------------
+// One field: typing searches, Enter or a click selects. The server owns the
+// truth; the list is a pure view (comboView) and this code only paints it.
 
 let modelData = { models: [], selection: null };
+const combo = { editing: false, query: "", active: -1 };
 
-function paintModels() {
-  const choices = modelChoices(modelData.models, modelData.selection, modelFilter.value);
-  fillSelect(modelSelect, modelOptions(choices, modelData.selection));
-  modelCount.textContent = `${choices.length}/${modelData.models.length}`;
+const currentModel = () => (modelData.selection && modelData.selection.model) || null;
+const modelLabel = (model) => `${model.name || model.id} · ${model.provider}`;
+
+function currentLabel() {
+  const model = currentModel();
+  return model ? modelLabel(model) : "";
 }
 
-modelFilter.addEventListener("input", paintModels);
+function comboItems() {
+  return comboView(modelData.models, modelData.selection, combo.query, combo.active).items;
+}
+
+function paintCombo() {
+  const view = comboView(modelData.models, modelData.selection, combo.query, combo.active);
+  modelList.replaceChildren();
+  const count = el("li", "combo-count", `${view.count} / ${view.total}`);
+  count.setAttribute("aria-hidden", "true");
+  modelList.append(count);
+  view.items.forEach((item, index) => {
+    const row = el(
+      "li",
+      `combo-item${item.active ? " active" : ""}${item.current ? " current" : ""}`,
+      item.label,
+    );
+    row.id = `model-option-${index}`;
+    row.setAttribute("role", "option");
+    row.setAttribute("aria-selected", String(item.current));
+    row.addEventListener("mousedown", (event) => {
+      event.preventDefault(); // keep focus, so blur does not close before the click
+      chooseModel(item);
+    });
+    modelList.append(row);
+  });
+  modelList.hidden = false;
+  modelInput.setAttribute("aria-expanded", "true");
+  if (combo.active >= 0) modelInput.setAttribute("aria-activedescendant", `model-option-${combo.active}`);
+  else modelInput.removeAttribute("aria-activedescendant");
+  modelList.querySelector(".active")?.scrollIntoView({ block: "nearest" });
+}
+
+function openCombo() {
+  combo.editing = true;
+  combo.query = "";
+  combo.active = Math.max(0, comboItems().findIndex((item) => item.current));
+  modelInput.select();
+  paintCombo();
+}
+
+function closeCombo({ restore = true } = {}) {
+  combo.editing = false;
+  combo.query = "";
+  combo.active = -1;
+  modelList.hidden = true;
+  modelInput.setAttribute("aria-expanded", "false");
+  modelInput.removeAttribute("aria-activedescendant");
+  if (restore) modelInput.value = currentLabel();
+}
+
+async function chooseModel(item) {
+  if (!item) return;
+  closeCombo({ restore: false });
+  await postJson("/api/model", { provider: item.provider, modelId: item.modelId });
+  await loadOptions(); // the label and the thinking levels both depend on the model
+}
 
 async function postJson(path, body) {
   const response = await fetch(path, {
@@ -152,11 +184,58 @@ async function postJson(path, body) {
   return !!response && response.ok;
 }
 
-modelSelect.addEventListener("change", async () => {
-  const option = modelSelect.selectedOptions[0];
-  if (!option) return;
-  await postJson("/api/model", { provider: option.dataset.provider, modelId: option.dataset.modelId });
-  await loadOptions(); // thinking levels depend on the model
+function fillSelect(select, items) {
+  select.replaceChildren();
+  for (const item of items) {
+    const option = document.createElement("option");
+    option.value = item.value;
+    option.textContent = item.label;
+    option.selected = item.selected;
+    select.append(option);
+  }
+  select.disabled = items.length === 0;
+}
+
+async function loadOptions() {
+  const response = await fetch("/api/options").catch(() => null);
+  if (!response || !response.ok) {
+    modelInput.disabled = true;
+    thinkingSelect.disabled = true;
+    return;
+  }
+  const data = await response.json();
+  modelData = { models: data.models || [], selection: data.selection || null };
+  if (!combo.editing) {
+    modelInput.value = currentLabel();
+    modelList.hidden = true;
+  }
+  fillSelect(thinkingSelect, thinkingOptions(data.levels, data.selection));
+}
+
+modelInput.addEventListener("focus", openCombo);
+modelInput.addEventListener("input", () => {
+  combo.editing = true; // typing is editing, even if a focus event never fired
+  combo.query = modelInput.value;
+  combo.active = 0;
+  paintCombo();
+});
+modelInput.addEventListener("blur", () => closeCombo());
+modelInput.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    closeCombo();
+    modelInput.blur();
+    return;
+  }
+  if (!combo.editing) return;
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    const length = comboView(modelData.models, modelData.selection, combo.query, -1).count;
+    combo.active = moveIndex(combo.active, event.key === "ArrowDown" ? 1 : -1, length);
+    paintCombo();
+  } else if (event.key === "Enter") {
+    event.preventDefault(); // never submit the message form from this field
+    chooseModel(comboItems()[combo.active]);
+  }
 });
 
 thinkingSelect.addEventListener("change", async () => {
