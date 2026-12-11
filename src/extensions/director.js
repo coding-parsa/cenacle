@@ -86,7 +86,7 @@ export default function directorTools(pi) {
       if (started.status !== 202) {
         return result(`run refused (HTTP ${started.status}): ${started.body.error || ""}`);
       }
-      if (params.wait === false) {
+      if (params.wait !== true) {
         return result(`started ${params.id} — it runs in the background; you will be woken via a board update when it finishes. End your turn now.`);
       }
       const deadline = Date.now() + runTimeoutMs();
@@ -157,7 +157,7 @@ export default function directorTools(pi) {
           pending.add(id);
         }
       }
-      if (params.wait === false) {
+      if (params.wait !== true) {
         return result(
           [...lines, ...[...pending].map((id) => `started ${id}`), "They run in parallel in the background; you will be woken via board updates as each finishes. End your turn now."].join("\n"),
         );
