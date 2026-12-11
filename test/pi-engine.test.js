@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
-import { PiEngine, createJsonlReader, mapHistory, newestSession } from "../src/adapters/pi-engine.js";
+import { PiEngine, createJsonlReader, mapHistory, mapSessionEvent, newestSession } from "../src/adapters/pi-engine.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fake = path.join(here, "fixtures", "fake-pi.js");
@@ -345,6 +345,50 @@ test("mapHistory keeps a model error visible", () => {
     { role: "assistant", content: [], stopReason: "error", errorMessage: "429: quota" },
   ]);
   assert.ok(events.some((event) => event.type === "notice" && /429/.test(event.text)));
+});
+
+test("assistant message_start names the physical model that is about to run", () => {
+  const events = mapSessionEvent({
+    type: "message_start",
+    message: { role: "assistant", provider: "opencode-go", model: "muse-ember-1.1-free", stopReason: "pending", content: [] },
+  });
+  assert.deepEqual(events, [
+    { type: "model_selected", provider: "opencode-go", modelId: "muse-ember-1.1-free" },
+  ]);
+});
+
+test("assistant message_end re-names the model and keeps error reporting", () => {
+  const done = mapSessionEvent({
+    type: "message_end",
+    message: { role: "assistant", provider: "router", model: "subq-savant-1.4-free", stopReason: "stop", content: [] },
+  });
+  assert.deepEqual(done, [{ type: "model_selected", provider: "router", modelId: "subq-savant-1.4-free" }]);
+  const failed = mapSessionEvent({
+    type: "message_end",
+    message: { role: "assistant", provider: "opencode-go", model: "muse-ember-1.1-free", stopReason: "error", errorMessage: "429 quota", content: [] },
+  });
+  assert.deepEqual(failed.map((e) => e.type), ["model_selected", "notice"]);
+  assert.match(failed[1].text, /429/);
+});
+
+test("model events fall back to responseModel and stay silent without any model", () => {
+  const fallback = mapSessionEvent({
+    type: "message_start",
+    message: { role: "assistant", provider: "openrouter", responseModel: "concrete-1", content: [] },
+  });
+  assert.deepEqual(fallback, [{ type: "model_selected", provider: "openrouter", modelId: "concrete-1" }]);
+  assert.deepEqual(
+    mapSessionEvent({ type: "message_start", message: { role: "assistant", provider: "x", model: "", content: [] } }),
+    [],
+  );
+  assert.deepEqual(
+    mapSessionEvent({ type: "message_start", message: { role: "user", content: "hi" } }).filter((e) => e.type === "model_selected"),
+    [],
+  );
+  assert.deepEqual(
+    mapSessionEvent({ type: "message_start", message: { role: "system", content: "sys" } }).filter((e) => e.type === "model_selected"),
+    [],
+  );
 });
 
 test("mapHistory pairs a tool result with its call", () => {

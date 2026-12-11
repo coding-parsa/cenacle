@@ -223,6 +223,24 @@ export function activityLabel(activity) {
   return tools ? `${plural(turns, "turn")} · ${plural(tools, "tool")}` : plural(turns, "turn");
 }
 
+/** The exact models that ran on a card, in order, comma-separated; "" until one is recorded. */
+export function modelsLabel(models) {
+  if (!Array.isArray(models)) return "";
+  return models.filter((m) => typeof m === "string" && m).join(", ");
+}
+
+const ACTIVE_STATUSES = new Set(["queued", "running", "review"]);
+
+/** Split rows for the board: active cards stay in permanent view; finished ones collapse into history. */
+export function partitionCards(rows = []) {
+  const active = [];
+  const history = [];
+  for (const row of rows || []) {
+    (ACTIVE_STATUSES.has(row.status) ? active : history).push(row);
+  }
+  return { active, history };
+}
+
 /** Board cards as rows: runnable = queued (the runner refuses anything else). */
 export function boardView(cards = []) {
   return (cards || []).map((card) => ({
@@ -238,6 +256,7 @@ export function boardView(cards = []) {
     usageLabel: card.usage ? `${fmtTokens(card.usage.total)} tok · $${Number(card.usage.cost || 0).toFixed(2)}` : "",
     activityLabel: activityLabel(card.activity),
     hasActivity: !!card.activity && typeof card.activity === "object",
+    modelsLabel: modelsLabel(card.models),
     runnable: card.status === "queued",
     requeueable: card.status === "blocked" || card.status === "failed",
   }));

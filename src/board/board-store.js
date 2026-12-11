@@ -201,6 +201,7 @@ export class BoardStore {
       report: null,
       usage: null,
       activity: null,
+      models: [],
       failReason: null,
       createdAt: this.now(),
       updatedAt: this.now(),

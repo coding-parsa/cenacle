@@ -67,6 +67,21 @@ export function textOf(value) {
 }
 
 /**
+ * The physical model an assistant message names (provider + model, with
+ * responseModel as fallback). Under router/auto the session model stays the
+ * virtual one, so this per-message naming is the only place the exact model
+ * that ran is observable — present from message_start ("pending") onward.
+ */
+function modelSelectedEvent(message) {
+  if (!message || message.role !== "assistant") return null;
+  const provider = typeof message.provider === "string" && message.provider ? message.provider : null;
+  const rawId = message.model || message.responseModel;
+  const modelId = typeof rawId === "string" && rawId ? rawId : null;
+  if (!provider || !modelId) return null;
+  return { type: "model_selected", provider, modelId };
+}
+
+/**
  * Map one pi session event to domain events.
  * @param {object} record
  * @returns {object[]}
@@ -77,11 +92,15 @@ export function mapSessionEvent(record) {
     case "agent_start":
       events.push({ type: "engine_status", status: "working" }, { type: "turn_started" });
       break;
-    case "message_start":
+    case "message_start": {
       if (record.message && record.message.role === "user") {
         events.push({ type: "user_message", text: textOf(record.message.content) });
+      } else {
+        const selected = modelSelectedEvent(record.message);
+        if (selected) events.push(selected);
       }
       break;
+    }
     case "message_update": {
       const update = record.assistantMessageEvent || {};
       const index = update.contentIndex ?? 0;
@@ -114,6 +133,8 @@ export function mapSessionEvent(record) {
       break;
     case "message_end": {
       const message = record.message || {};
+      const selected = modelSelectedEvent(message);
+      if (selected) events.push(selected);
       if (message.stopReason === "error") {
         events.push({ type: "notice", level: "error", text: message.errorMessage || "model error" });
       } else if (message.stopReason === "aborted") {

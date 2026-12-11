@@ -14,6 +14,8 @@ import { ActivityLog } from "./activity-log.js";
 
 const execFileP = promisify(execFile);
 
+const MAX_MODELS = 20;
+
 async function git(cwd, args) {
   const { stdout } = await execFileP("git", args, { cwd, encoding: "utf8" });
   return stdout.trim();
@@ -116,6 +118,8 @@ export class WorkerRunner {
       (board && board.file ? new ActivityLog({ dir: path.join(path.dirname(board.file), "worker-logs") }) : null);
     this.cardActivity = new Map(); // cardId -> {turns, tools, sessions, lastAt} (worker sessions)
     this.activityWriteChains = new Map();
+    this.cardModels = new Map(); // cardId -> ["provider/model", ...] in order of first use per stretch
+    this.modelsWriteChains = new Map();
   }
 
   /** Full replayable transcript for one card: {cardId, turns, tools, sessions}. */
@@ -203,7 +207,54 @@ export class WorkerRunner {
   resetActivity() {
     this.cardActivity.clear();
     this.activityWriteChains.clear();
+    this.cardModels.clear();
+    this.modelsWriteChains.clear();
     this.tryActivity(() => this.activityLog?.reset());
+  }
+
+  modelsFor(cardId) {
+    let models = this.cardModels.get(cardId);
+    if (models) return models;
+    let existing = [];
+    try {
+      const held = this.board.getCard(cardId)?.models;
+      if (Array.isArray(held)) existing = held.filter((m) => typeof m === "string" && m).slice(0, MAX_MODELS);
+    } catch {
+      existing = []; // card already gone (board reset): start from zero
+    }
+    models = [...existing];
+    this.cardModels.set(cardId, models);
+    return models;
+  }
+
+  /** Persist the model trail on the card, serialized per card like activity. */
+  persistModels(cardId) {
+    const snapshot = [...this.modelsFor(cardId)];
+    const previous = this.modelsWriteChains.get(cardId) || Promise.resolve();
+    const write = previous
+      .then(() => this.board.updateCard(cardId, { models: snapshot }))
+      .catch(() => {}); // a lost write self-heals on the next model change
+    this.modelsWriteChains.set(cardId, write);
+    return write;
+  }
+
+  /**
+   * Record the exact model that is about to run / just ran. Every agent
+   * session for the card appends (worker, red-team, merger): the trail is
+   * the task's full model history. Consecutive repeats collapse (pi names
+   * the model on both message_start and message_end of the same turn);
+   * a later return to an earlier model is kept — that change really happened.
+   */
+  noteModel(cardId, event) {
+    if (!cardId) return;
+    const provider = typeof event.provider === "string" ? event.provider.trim() : "";
+    const modelId = typeof event.modelId === "string" ? event.modelId.trim() : "";
+    if (!provider || !modelId) return;
+    const label = `${provider}/${modelId}`.slice(0, 200);
+    const models = this.modelsFor(cardId);
+    if (models[models.length - 1] === label || models.length >= MAX_MODELS) return;
+    models.push(label);
+    this.persistModels(cardId);
   }
 
   trainFor(card, repoDir = this.repoDir) {
@@ -622,6 +673,7 @@ export class WorkerRunner {
       if (cardId) {
         if (activitySeq != null) this.tryActivity(() => this.activityLog.recordEvent(cardId, activitySeq, event));
         this.noteActivityEvent(cardId, role, event);
+        if (event.type === "model_selected") this.noteModel(cardId, event);
       }
       if (event.type === "settled") {
         settledDone = true;
@@ -695,6 +747,7 @@ export class WorkerRunner {
         this.tryActivity(() => this.activityLog.sessionEnd(cardId, activitySeq, { outcome, error: errorText }));
       }
       if (cardId) await this.persistActivity(cardId);
+      if (cardId) await this.persistModels(cardId);
       if (timer) clearTimeout(timer);
       off();
       this.activeEngines.delete(engine);

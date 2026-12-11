@@ -23,6 +23,11 @@ gate, the parallel CardScheduler, and publishing merged work.
   card carries a live `activity` summary {turns, tools, sessions, lastAt}
   counting worker turns only (pi turn_end events, cumulative across
   requeues). Board reset archives the transcripts with the board.
+  Cards also carry `models`: the exact provider/model strings that ran,
+  in order (consecutive repeats collapsed, capped at 20), captured from
+  pi's per-message model naming — under router/auto the session model is
+  virtual, so this is the only place the physical model is observable,
+  including mid-run failovers. Cumulative across requeues/sessions.
   Transcripts are observability only — no scheduling/merge/budget decision
   reads them; a cold runner resumes counters from them (display), never
   below the transcript. A symlinked log dir/file is refused outright.

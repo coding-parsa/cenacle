@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { blockView, boardView, comboView, escapeHtml, filterModels, fmtElapsed, fmtTokens, mdHtml, messageView, modelChoices, moveIndex, queueView, statsView, statusView, thinkingOptions, toolSummary, viewModel } from "../src/web/render.js";
+import { blockView, boardView, comboView, escapeHtml, filterModels, fmtElapsed, fmtTokens, mdHtml, messageView, modelChoices, moveIndex, partitionCards, queueView, statsView, statusView, thinkingOptions, toolSummary, viewModel } from "../src/web/render.js";
 
 test("fmtTokens compacts big counts", () => {
   assert.equal(fmtTokens(950), "950");
@@ -57,6 +57,40 @@ test("boardView labels worker turns and tools from card activity, tolerating jun
   assert.equal(junk.activityLabel, "");
   assert.equal(junk.hasActivity, true);
   assert.equal(boardView([{ ...base, activity: null }])[0].hasActivity, false);
+});
+
+test("boardView lists the exact models that ran, comma-separated in order", () => {
+  const base = { id: "t1", title: "A", tier: "fast", status: "running", scope: [] };
+  const [one] = boardView([{ ...base, models: ["opencode-go/muse-ember-1.1-free"] }]);
+  assert.equal(one.modelsLabel, "opencode-go/muse-ember-1.1-free");
+  const [many] = boardView([
+    { ...base, models: ["opencode-go/muse-ember-1.1-free", "opencode-go/subq-savant-1.4-free", "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"] },
+  ]);
+  assert.equal(
+    many.modelsLabel,
+    "opencode-go/muse-ember-1.1-free, opencode-go/subq-savant-1.4-free, openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+  );
+  assert.equal(boardView([{ ...base, models: [] }])[0].modelsLabel, "");
+  assert.equal(boardView([{ ...base }])[0].modelsLabel, "");
+  assert.equal(boardView([{ ...base, models: "not-an-array" }])[0].modelsLabel, "");
+  assert.equal(boardView([{ ...base, models: ["ok/m1", 42, null, "", "ok/m2"] }])[0].modelsLabel, "ok/m1, ok/m2");
+});
+
+test("partitionCards keeps queued/running/review visible and sends the rest to history", () => {
+  const rows = [
+    { id: "t1", status: "merged" },
+    { id: "t2", status: "running" },
+    { id: "t3", status: "failed" },
+    { id: "t4", status: "queued" },
+    { id: "t5", status: "blocked" },
+    { id: "t6", status: "review" },
+    { id: "t7", status: "something-else" },
+  ];
+  const { active, history } = partitionCards(rows);
+  assert.deepEqual(active.map((r) => r.id), ["t2", "t4", "t6"]);
+  assert.deepEqual(history.map((r) => r.id), ["t1", "t3", "t5", "t7"]);
+  assert.deepEqual(partitionCards([]), { active: [], history: [] });
+  assert.deepEqual(partitionCards(undefined), { active: [], history: [] });
 });
 
 test("mdHtml renders headings, emphasis, code, lists and safe links", () => {

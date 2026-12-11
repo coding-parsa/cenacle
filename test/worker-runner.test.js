@@ -821,6 +821,109 @@ test("after a restart, counters resume from the transcript, not a stale card sum
   assert.equal(activity.sessions, 2);
 });
 
+const modelSel = (provider, modelId) => ({ type: "model_selected", provider, modelId });
+
+test("the exact models that ran accumulate on the card in order, consecutive repeats collapsed", async () => {
+  const ctx = fixture();
+  const card = await ctx.board.createCard({ title: "Modeled", goal: "g", scope: ["b.txt"], tier: "fast" });
+  const runner = runnerFor(ctx, {
+    worker: {
+      onPrompt: write("b.txt", "modeled\n"),
+      script: [
+        modelSel("opencode-go", "muse-ember-1.1-free"),
+        modelSel("opencode-go", "muse-ember-1.1-free"), // message_end echo of the same turn
+        { type: "turn_started" },
+        modelSel("opencode-go", "subq-savant-1.4-free"), // failover mid-run
+        { type: "text_end", index: 0, text: "done" },
+        { type: "turn_ended" },
+        modelSel("opencode-go", "muse-ember-1.1-free"), // flapped back
+      ],
+    },
+  });
+  const result = await runner.runCard(card.id);
+  assert.equal(result.status, "merged");
+  assert.deepEqual(ctx.board.getCard(card.id).models, [
+    "opencode-go/muse-ember-1.1-free",
+    "opencode-go/subq-savant-1.4-free",
+    "opencode-go/muse-ember-1.1-free",
+  ]);
+  // and the switch is part of the stored transcript
+  const raw = fs.readFileSync(path.join(ctx.dir, "worker-logs", `${card.id}.jsonl`), "utf8");
+  assert.match(raw, /model_selected/);
+  assert.match(raw, /subq-savant-1\.4-free/);
+});
+
+test("red-team and merger models append to the card's model trail after the worker's", async () => {
+  const ctx = fixture();
+  const baseSha = git(ctx.repo, ["rev-parse", "main"]);
+  const card = await ctx.board.createCard({ title: "Trail", goal: "g", scope: ["a.txt"], baseSha });
+  fs.writeFileSync(path.join(ctx.repo, "a.txt"), "main line\n");
+  git(ctx.repo, ["add", "."]);
+  git(ctx.repo, ["commit", "-qm", "main moves a"]);
+  const runner = runnerFor(ctx, {
+    worker: {
+      onPrompt: write("a.txt", "worker line\n"),
+      script: [modelSel("opencode-go", "worker-model"), { type: "text_end", index: 0, text: "w" }],
+    },
+    redteam: {
+      script: [modelSel("opencode-go", "review-model"), { type: "text_end", index: 0, text: "[]" }],
+    },
+    merger: {
+      onPrompt: write("a.txt", "merged line\n"),
+      script: [modelSel("opencode-go", "merger-model"), { type: "text_end", index: 0, text: "m" }],
+    },
+  });
+  // runnerFor only wires redteam when present; it is.
+  const result = await runner.runCard(card.id);
+  assert.equal(result.status, "merged");
+  assert.deepEqual(ctx.board.getCard(card.id).models, [
+    "opencode-go/worker-model",
+    "opencode-go/review-model",
+    "opencode-go/merger-model",
+  ]);
+});
+
+test("the model trail is capped, survives requeue, and a legacy card without the field gains one", async () => {
+  const ctx = fixture();
+  const card = await ctx.board.createCard({ title: "LegacyModels", goal: "g", scope: ["b.txt"] });
+  await ctx.board.updateCard(card.id, { models: undefined });
+  const many = Array.from({ length: 25 }, (_, i) => modelSel("p", `m${i}`));
+  const behaviors = { worker: { script: many } }; // writes nothing: fails, then we requeue
+  const runner = runnerFor(ctx, behaviors);
+  assert.equal((await runner.runCard(card.id)).status, "failed");
+  const afterFirst = ctx.board.getCard(card.id).models;
+  assert.equal(afterFirst.length, 20);
+  assert.equal(afterFirst[0], "p/m0");
+  assert.equal(afterFirst[19], "p/m19");
+  await ctx.board.setStatus(card.id, "queued", { failReason: null });
+  behaviors.worker = {
+    onPrompt: write("b.txt", "capped\n"),
+    script: [modelSel("p", "m19"), modelSel("p", "extra")], // m19 is the tail: consecutive dup; extra is past the cap
+  };
+  assert.equal((await runner.runCard(card.id)).status, "merged");
+  const models = ctx.board.getCard(card.id).models;
+  assert.equal(models.length, 20);
+  assert.equal(models.at(-1), "p/m19");
+});
+
+test("models still land on the card when the activity log throws", async () => {
+  const ctx = fixture();
+  const card = await ctx.board.createCard({ title: "UnloggedModels", goal: "g", scope: ["b.txt"] });
+  const runner = runnerFor(ctx, {
+    worker: {
+      onPrompt: write("b.txt", "x\n"),
+      script: [modelSel("opencode-go", "survivor"), { type: "text_end", index: 0, text: "done" }],
+    },
+  });
+  runner.activityLog = {
+    sessionStart() { throw new Error("disk on fire"); },
+    recordEvent() { throw new Error("disk on fire"); },
+    sessionEnd() { throw new Error("disk on fire"); },
+  };
+  assert.equal((await runner.runCard(card.id)).status, "merged");
+  assert.deepEqual(ctx.board.getCard(card.id).models, ["opencode-go/survivor"]);
+});
+
 test("running a non-queued card throws instead of double-running", async () => {
   const ctx = fixture();
   const card = await ctx.board.createCard({ title: "Once", goal: "g", scope: ["b.txt"] });

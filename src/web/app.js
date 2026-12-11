@@ -1,7 +1,7 @@
 // The UI is a projection: the server owns the conversation and pushes a
 // snapshot after every change. Nothing here decides what a message means.
 
-import { boardView, comboView, messageView, moveIndex, thinkingOptions, viewModel } from "./render.js";
+import { boardView, comboView, messageView, moveIndex, partitionCards, thinkingOptions, viewModel } from "./render.js";
 
 const log = document.getElementById("log");
 const input = document.getElementById("input");
@@ -373,6 +373,56 @@ thinkingSelect.addEventListener("change", async () => {
 });
 
 // ---- board -----------------------------------------------------------------
+// Active cards (queued/running/review) are always in view; finished ones
+// collapse into a history section that opens on click. Failures stay
+// countable in the toggle label so they never vanish silently.
+let historyOpen = false;
+
+function paintCardRow(card) {
+  const row = el("li", `card ${card.status}`);
+  const head = el("div", "card-head");
+  head.append(
+    el("span", "card-id", card.id),
+    el("span", "card-title", card.title),
+    el("span", `chip tier-${card.tier}`, card.tier),
+    el("span", `chip status-${card.status}`, card.status),
+  );
+  row.append(head, el("div", "card-scope", card.scopeLabel));
+  if (card.modelsLabel) row.append(el("div", "card-models", card.modelsLabel));
+  if (card.branch) row.append(el("div", "card-branch", card.branch));
+  if (card.botId) row.append(el("div", "card-branch", `bot: ${card.botId}`));
+  if (card.failReason) row.append(el("div", "card-fail", card.failReason));
+  if (card.activityLabel) row.append(el("div", "card-activity-label", card.activityLabel));
+  if (card.usageLabel) row.append(el("div", "card-usage", card.usageLabel));
+  if (card.hasActivity) {
+    const viewWork = el("button", null, "view work");
+    viewWork.type = "button";
+    viewWork.addEventListener("click", () => openCardActivity(card.id, card.title));
+    row.append(viewWork);
+  }
+  if (card.runnable) {
+    const run = el("button", null, "run");
+    run.type = "button";
+    run.addEventListener("click", async () => {
+      run.disabled = true;
+      await fetch(`/api/board/cards/${card.id}/run`, { method: "POST" }).catch(() => null);
+      await loadBoard();
+    });
+    row.append(run);
+  }
+  if (card.requeueable) {
+    const requeue = el("button", null, "requeue");
+    requeue.type = "button";
+    requeue.addEventListener("click", async () => {
+      requeue.disabled = true;
+      await fetch(`/api/board/cards/${card.id}/requeue`, { method: "POST" }).catch(() => null);
+      await loadBoard();
+    });
+    row.append(requeue);
+  }
+  return row;
+}
+
 async function loadBoard() {
   const response = await fetch("/api/board").catch(() => null);
   if (!response || !response.ok) return;
@@ -385,51 +435,39 @@ async function loadBoard() {
       ? allCards.filter((c) => !c.botId)
       : allCards.filter((c) => c.botId === filter);
   const rows = boardView(visible);
+  const { active, history } = partitionCards(rows);
   boardList.replaceChildren();
-  for (const card of rows) {
-    const row = el("li", `card ${card.status}`);
-    const head = el("div", "card-head");
-    head.append(
-      el("span", "card-id", card.id),
-      el("span", "card-title", card.title),
-      el("span", `chip tier-${card.tier}`, card.tier),
-      el("span", `chip status-${card.status}`, card.status),
-    );
-    row.append(head, el("div", "card-scope", card.scopeLabel));
-    if (card.branch) row.append(el("div", "card-branch", card.branch));
-    if (card.botId) row.append(el("div", "card-branch", `bot: ${card.botId}`));
-    if (card.failReason) row.append(el("div", "card-fail", card.failReason));
-    if (card.activityLabel) row.append(el("div", "card-activity-label", card.activityLabel));
-    if (card.usageLabel) row.append(el("div", "card-usage", card.usageLabel));
-    if (card.hasActivity) {
-      const viewWork = el("button", null, "view work");
-      viewWork.type = "button";
-      viewWork.addEventListener("click", () => openCardActivity(card.id, card.title));
-      row.append(viewWork);
-    }
-    if (card.runnable) {
-      const run = el("button", null, "run");
-      run.type = "button";
-      run.addEventListener("click", async () => {
-        run.disabled = true;
-        await fetch(`/api/board/cards/${card.id}/run`, { method: "POST" }).catch(() => null);
-        await loadBoard();
+  if (!rows.length) {
+    boardList.append(el("li", "card-empty", "no cards yet"));
+  } else {
+    if (!active.length) boardList.append(el("li", "card-empty", "no active cards"));
+    for (const card of active) boardList.append(paintCardRow(card));
+    if (history.length) {
+      const failed = history.filter((c) => c.status === "failed").length;
+      const blocked = history.filter((c) => c.status === "blocked").length;
+      const notes = [
+        ...(failed ? [`${failed} failed`] : []),
+        ...(blocked ? [`${blocked} blocked`] : []),
+      ].join(" · ");
+      const toggle = el(
+        "button",
+        "history-toggle",
+        `${historyOpen ? "▾" : "▸"} history (${history.length})${notes ? ` · ${notes}` : ""}`,
+      );
+      toggle.type = "button";
+      toggle.setAttribute("aria-expanded", String(historyOpen));
+      toggle.addEventListener("click", () => {
+        historyOpen = !historyOpen;
+        loadBoard();
       });
-      row.append(run);
+      const wrap = el("li", "history-row");
+      wrap.append(toggle);
+      boardList.append(wrap);
+      if (historyOpen) {
+        for (const card of history) boardList.append(paintCardRow(card));
+      }
     }
-    if (card.requeueable) {
-      const requeue = el("button", null, "requeue");
-      requeue.type = "button";
-      requeue.addEventListener("click", async () => {
-        requeue.disabled = true;
-        await fetch(`/api/board/cards/${card.id}/requeue`, { method: "POST" }).catch(() => null);
-        await loadBoard();
-      });
-      row.append(requeue);
-    }
-    boardList.append(row);
   }
-  if (!rows.length) boardList.append(el("li", "card-empty", "no cards yet"));
   await loadSessions();
   await loadBots();
 }

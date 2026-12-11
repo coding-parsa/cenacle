@@ -25,6 +25,7 @@ const STORED_EVENTS = new Set([
   "tool_end",
   "turn_ended",
   "notice",
+  "model_selected",
 ]);
 
 const trunc = (value, cap) => {
@@ -65,6 +66,9 @@ export function sanitizeEvent(event) {
   } else if (event.type === "notice") {
     clean.level = event.level || "info";
     clean.text = trunc(event.text, TEXT_CAP);
+  } else if (event.type === "model_selected") {
+    clean.provider = trunc(event.provider, 120);
+    clean.modelId = trunc(event.modelId, 160);
   }
   return clean;
 }

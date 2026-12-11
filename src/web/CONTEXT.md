@@ -15,6 +15,10 @@ settings panel. Plain ES modules, no build step.
   opening anything; "view work" opens the recorded agent sessions
   (GET /api/board/cards/:id/activity) in a dialog that live-refreshes
   while open and closes itself if the board resets under it.
+- Board: only active cards (queued/running/review) are always visible;
+  finished cards collapse into a "history" toggle (counts of failed/
+  blocked stay in its label). Each card also shows, small, the exact
+  models that ran in order, comma-separated.
 
 ## Decisions
 - the board is a permanent sidebar, never a toggle — because: the director work must always be visible without a click (2026-12-11)

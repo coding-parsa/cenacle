@@ -235,6 +235,10 @@ button:hover { border-color: var(--accent); }
 .chip.status-merged { color: var(--ok); border-color: var(--ok); }
 .chip.status-failed, .chip.status-blocked { color: var(--err); border-color: var(--err); }
 .card-scope, .card-branch { color: var(--dim); margin-top: 2px; }
+.card-models { font-size: 11px; color: var(--dim); margin-top: 2px; overflow-wrap: anywhere; }
+.history-row { list-style: none; }
+.history-toggle { width: 100%; text-align: left; color: var(--dim); font-size: 12px; padding: 6px 10px; }
+.history-toggle:hover { color: var(--text); }
 .card-fail { color: var(--err); margin-top: 2px; }
 .card-usage { color: var(--dim); margin-top: 2px; }
 .card-activity-label { color: var(--accent); margin-top: 2px; }
