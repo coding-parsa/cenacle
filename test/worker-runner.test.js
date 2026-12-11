@@ -402,6 +402,16 @@ test("a blown review time budget escalates instead of looping", async () => {
   assert.match(ctx.board.getCard(card.id).failReason, /budget/);
 });
 
+test("two concurrent runs of the same card: exactly one executes", async () => {
+  const ctx = fixture();
+  const card = await ctx.board.createCard({ title: "Race", goal: "g", scope: ["b.txt"] });
+  const runner = runnerFor(ctx, { worker: { onPrompt: write("b.txt", "raced\n") } });
+  const results = await Promise.allSettled([runner.runCard(card.id), runner.runCard(card.id)]);
+  const merged = results.filter((r) => r.status === "fulfilled" && r.value.status === "merged");
+  assert.equal(merged.length, 1);
+  assert.equal(fs.readFileSync(path.join(ctx.repo, "b.txt"), "utf8"), "raced\n");
+});
+
 test("running a non-queued card throws instead of double-running", async () => {
   const ctx = fixture();
   const card = await ctx.board.createCard({ title: "Once", goal: "g", scope: ["b.txt"] });

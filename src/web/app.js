@@ -392,6 +392,16 @@ async function loadBoard() {
       });
       row.append(run);
     }
+    if (card.requeueable) {
+      const requeue = el("button", null, "requeue");
+      requeue.type = "button";
+      requeue.addEventListener("click", async () => {
+        requeue.disabled = true;
+        await fetch(`/api/board/cards/${card.id}/requeue`, { method: "POST" }).catch(() => null);
+        await loadBoard();
+      });
+      row.append(requeue);
+    }
     boardList.append(row);
   }
   if (!rows.length) boardList.append(el("li", "card-empty", "no cards yet"));

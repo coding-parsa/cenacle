@@ -106,6 +106,26 @@ export default function directorTools(pi) {
     },
   });
 
+  pi.registerTool({
+    name: "board_requeue_card",
+    label: "Requeue board card",
+    description:
+      "Put a blocked or failed card back to queued so it can be run again (its branch and work are kept). Merged cards cannot be requeued.",
+    parameters: {
+      type: "object",
+      properties: { id: { type: "string" } },
+      required: ["id"],
+      additionalProperties: false,
+    },
+    async execute(_toolCallId, params) {
+      const { status, body } = await call(`/api/board/cards/${encodeURIComponent(params.id)}/requeue`, {
+        method: "POST",
+      });
+      if (status !== 200) return result(`requeue refused (HTTP ${status}): ${body.error || ""}`);
+      return result(`requeued ${body.card.id} (${body.card.status})`);
+    },
+  });
+
   pi.registerCommand("board", {
     description: "Show the board cards",
     handler: async (_args, ctx) => {

@@ -293,6 +293,32 @@ test("an engine crash notice does not trigger a prompt retry", async () => {
   assert.equal(prompts, 1);
 });
 
+test("two settled events in flight compact only once", async () => {
+  const { engine, service } = make();
+  service.setCompactionThreshold(100);
+  const realStats = engine.sessionStats.bind(engine);
+  engine.sessionStats = async () => {
+    await new Promise((r) => setTimeout(r, 30));
+    return realStats();
+  };
+  service.receive({ type: "settled" });
+  service.receive({ type: "settled" });
+  await service.compactionPromise;
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(engine.compactions, 1);
+});
+
+test("abort during the retry delay cancels the retry", async () => {
+  const engine = fakeEngine();
+  const service = new ChatService({ engine, session: new ChatSession({ now: () => 5 }), retryDelayMs: 60 });
+  await service.prompt("do it");
+  engine.emit({ type: "notice", level: "error", text: "provider down" });
+  await service.abort();
+  await service.retryPromise;
+  const prompts = engine.calls.filter((c) => c[0] === "prompt").length;
+  assert.equal(prompts, 1);
+});
+
 test("abort is forwarded to the engine", async () => {
   const { engine, service } = make();
   await service.abort();

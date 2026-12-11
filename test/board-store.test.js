@@ -135,6 +135,22 @@ test("acceptance criteria and a verify command ride on the card", async () => {
   assert.equal(plain.verifyCommand, null);
 });
 
+test("20 concurrent creates still get unique sequential ids", async () => {
+  const { store } = tempBoard();
+  const created = await Promise.all(
+    Array.from({ length: 20 }, (_, i) => store.createCard(card({ title: `C${i}` }))),
+  );
+  const ids = created.map((c) => c.id);
+  assert.equal(new Set(ids).size, 20);
+  assert.deepEqual([...ids].sort(), Array.from({ length: 20 }, (_, i) => `t${i + 1}`).sort());
+});
+
+test("a board path that is a directory fails as BoardError, not a raw fs error", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "board-dir-"));
+  const store = new BoardStore({ file: dir });
+  await assert.rejects(() => store.load(), (err) => err instanceof BoardError);
+});
+
 test("unknown card ids throw", async () => {
   const { store } = tempBoard();
   assert.throws(() => store.getCard("t404"), /not found/);

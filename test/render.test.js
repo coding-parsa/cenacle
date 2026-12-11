@@ -27,6 +27,8 @@ test("boardView projects cards with runnability and failure text", () => {
   assert.equal(view[0].runnable, true);
   assert.equal(view[0].scopeLabel, "a.txt, src/");
   assert.equal(view[1].runnable, false);
+  assert.equal(view[1].requeueable, true);
+  assert.equal(view[0].requeueable, false);
   assert.equal(view[1].failReason, "no commits");
   assert.deepEqual(boardView(undefined), []);
 });

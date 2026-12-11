@@ -154,6 +154,7 @@ export function boardView(cards = []) {
     branch: card.branch || "",
     failReason: card.failReason || "",
     runnable: card.status === "queued",
+    requeueable: card.status === "blocked" || card.status === "failed",
   }));
 }
 

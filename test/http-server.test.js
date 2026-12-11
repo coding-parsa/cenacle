@@ -164,6 +164,13 @@ test("board endpoints list, create and run cards", async () => {
   const cards = [];
   const fakeBoard = {
     listCards: () => structuredClone(cards),
+    async setStatus(id, status, fields = {}) {
+      const card = cards.find((c) => c.id === id);
+      if (!card) throw new Error(`card not found: ${id}`);
+      if (card.status === "merged" && status === "queued") throw new Error(`illegal transition for ${id}: merged -> queued`);
+      Object.assign(card, fields, { status });
+      return structuredClone(card);
+    },
     async createCard(input) {
       if (!input.title) throw new Error("card title is required");
       const card = { id: `t${cards.length + 1}`, status: "queued", branch: null, failReason: null, type: "task", tier: "standard", scope: [], ...input };
@@ -201,6 +208,15 @@ test("board endpoints list, create and run cards", async () => {
   assert.equal(res.status, 202);
   await new Promise((r) => setTimeout(r, 50));
   assert.deepEqual(ran, [created.id]);
+
+  cards[0].status = "blocked";
+  const requeued = await fetch(`${url}/api/board/cards/${created.id}/requeue`, { method: "POST" });
+  assert.equal(requeued.status, 200);
+  assert.equal((await requeued.json()).card.status, "queued");
+  cards[0].status = "merged";
+  const illegal = await fetch(`${url}/api/board/cards/${created.id}/requeue`, { method: "POST" });
+  assert.equal(illegal.status, 400);
+  await illegal.text();
   await server.stop();
 });
 

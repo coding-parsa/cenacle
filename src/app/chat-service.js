@@ -169,6 +169,8 @@ export class ChatService {
   maybeCompact() {
     const threshold = this.compactionThresholdTokens;
     if (!threshold || !this.engine.sessionStats || !this.engine.compact) return this.compactionPromise;
+    if (this.compacting) return this.compactionPromise;
+    this.compacting = true;
     this.compactionPromise = (async () => {
       try {
         const stats = await this.engine.sessionStats();
@@ -182,6 +184,8 @@ export class ChatService {
         });
       } catch (err) {
         this.receive({ type: "notice", level: "warning", text: `auto-compact skipped: ${err.message}` });
+      } finally {
+        this.compacting = false;
       }
     })();
     return this.compactionPromise;

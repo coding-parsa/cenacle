@@ -217,6 +217,23 @@ export function createHttpServer({
         return sendJson(res, 400, { error: err.message });
       }
     }
+    const requeueMatch = pathname.match(/^\/api\/board\/cards\/([^/]+)\/requeue$/);
+    if (requeueMatch) {
+      if (req.method !== "POST") return methodNotAllowed(res, "POST");
+      if (!board) return sendJson(res, 404, { error: "board unavailable" });
+      let id;
+      try {
+        id = decodeURIComponent(requeueMatch[1]);
+      } catch {
+        return sendJson(res, 400, { error: "malformed card id" });
+      }
+      try {
+        const card = await board.setStatus(id, "queued", { failReason: null });
+        return sendJson(res, 200, { card });
+      } catch (err) {
+        return sendJson(res, 400, { error: err.message });
+      }
+    }
     const runMatch = pathname.match(/^\/api\/board\/cards\/([^/]+)\/run$/);
     if (runMatch) {
       if (req.method !== "POST") return methodNotAllowed(res, "POST");

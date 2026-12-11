@@ -44,7 +44,7 @@ export class BoardStore {
         this.loaded = true;
         return this;
       }
-      throw err;
+      throw new BoardError(`board file unreadable: ${this.file} (${err.message})`, { cause: err });
     }
     let data;
     try {
