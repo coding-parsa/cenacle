@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { blockView, messageView, statusView, toolSummary, viewModel } from "../src/web/render.js";
+import { blockView, messageView, modelOptions, statusView, thinkingOptions, toolSummary, viewModel } from "../src/web/render.js";
 
 test("status view names the three states", () => {
   assert.equal(statusView("idle").label, "idle");
@@ -50,6 +50,27 @@ test("a message maps its blocks and keeps role and id", () => {
   assert.equal(view.id, "m1");
   assert.equal(view.role, "assistant");
   assert.deepEqual(view.blocks.map((b) => b.kind), ["text", "thinking"]);
+});
+
+test("model options are provider-qualified and mark the selection", () => {
+  const list = modelOptions(
+    [
+      { provider: "a", id: "m1", name: "M One" },
+      { provider: "b", id: "m2" },
+    ],
+    { model: { provider: "b", id: "m2" } },
+  );
+  assert.deepEqual(list.map((option) => option.value), ["a/m1", "b/m2"]);
+  assert.equal(list[0].label, "M One · a");
+  assert.equal(list[0].selected, false);
+  assert.equal(list[1].selected, true);
+});
+
+test("thinking options mark the current level", () => {
+  const list = thinkingOptions(["off", "high"], { thinkingLevel: "high" });
+  assert.deepEqual(list.map((option) => option.value), ["off", "high"]);
+  assert.equal(list[1].selected, true);
+  assert.equal(list[0].selected, false);
 });
 
 test("the whole view model counts the queue", () => {

@@ -60,6 +60,9 @@ stop(): Promise<void>
 | GET | `/api/events` | – | SSE: `snapshot` once, then domain events |
 | POST | `/api/prompt` | `{message}` | `{ok:true,disposition}` |
 | POST | `/api/abort` | – | `{ok:true}` |
+| GET | `/api/options` | – | `{models, levels, selection}` |
+| POST | `/api/model` | `{provider, modelId}` | `{ok:true, selection}` |
+| POST | `/api/thinking` | `{level}` | `{ok:true, selection}` |
 
 Unknown path: 404. Wrong method: 405. Bad/oversized JSON body: 400.
 

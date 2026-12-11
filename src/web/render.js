@@ -46,6 +46,24 @@ export function messageView(message) {
   };
 }
 
+/** Provider-qualified options for the model picker, with the current one marked. */
+export function modelOptions(models = [], selection = null) {
+  const current = selection && selection.model ? `${selection.model.provider}/${selection.model.id}` : "";
+  return (models || []).map((model) => ({
+    value: `${model.provider}/${model.id}`,
+    label: `${model.name || model.id} · ${model.provider}`,
+    provider: model.provider,
+    modelId: model.id,
+    selected: `${model.provider}/${model.id}` === current,
+  }));
+}
+
+/** Options for the thinking picker, with the current level marked. */
+export function thinkingOptions(levels = [], selection = null) {
+  const current = selection ? selection.thinkingLevel : null;
+  return (levels || []).map((level) => ({ value: level, label: level, selected: level === current }));
+}
+
 export function viewModel(snapshot) {
   const queue = snapshot.queue || {};
   return {

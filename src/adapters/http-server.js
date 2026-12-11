@@ -176,6 +176,47 @@ export function createHttpServer({
         return sendJson(res, 500, { error: err.message });
       }
     }
+    if (pathname === "/api/options") {
+      if (req.method !== "GET") return methodNotAllowed(res, "GET");
+      try {
+        return sendJson(res, 200, await service.options());
+      } catch (err) {
+        return sendJson(res, 500, { error: err.message });
+      }
+    }
+    if (pathname === "/api/model") {
+      if (req.method !== "POST") return methodNotAllowed(res, "POST");
+      let body;
+      try {
+        body = await readJson(req, bodyLimit);
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.message });
+      }
+      const provider = typeof body.provider === "string" ? body.provider.trim() : "";
+      const modelId = typeof body.modelId === "string" ? body.modelId.trim() : "";
+      if (!provider || !modelId) return sendJson(res, 400, { error: "provider and modelId are required" });
+      try {
+        return sendJson(res, 200, { ok: true, selection: await service.setModel(provider, modelId) });
+      } catch (err) {
+        return sendJson(res, 500, { error: err.message });
+      }
+    }
+    if (pathname === "/api/thinking") {
+      if (req.method !== "POST") return methodNotAllowed(res, "POST");
+      let body;
+      try {
+        body = await readJson(req, bodyLimit);
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.message });
+      }
+      const level = typeof body.level === "string" ? body.level.trim() : "";
+      if (!level) return sendJson(res, 400, { error: "level is required" });
+      try {
+        return sendJson(res, 200, { ok: true, selection: await service.setThinking(level) });
+      } catch (err) {
+        return sendJson(res, 500, { error: err.message });
+      }
+    }
     if (pathname.startsWith("/api/")) return sendJson(res, 404, { error: "not found" });
     if (req.method !== "GET") return methodNotAllowed(res, "GET");
     return serveStatic(res, webRoot, pathname);

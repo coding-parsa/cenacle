@@ -16,6 +16,8 @@ const textResult = (text) => ({ content: [{ type: "text", text }], details: {} }
 let buffer = "";
 let streaming = false;
 let runTimer = null;
+let model = { id: "fake-model", name: "Fake One", provider: "fake" };
+let thinkingLevel = "off";
 
 function respond(cmd, data, success = true, error) {
   const record = { type: "response", id: cmd.id, command: cmd.type, success };
@@ -105,6 +107,8 @@ function handle(cmd) {
       sessionId: "s1",
       isStreaming: streaming,
       messageCount: 0,
+      model,
+      thinkingLevel,
     });
     if (args.includes("--exit-after-start")) setTimeout(() => process.exit(3), 5);
     if (process.env.FAKE_UI_REQUEST === "1") {
@@ -114,6 +118,29 @@ function handle(cmd) {
   }
   if (cmd.type === "get_messages") {
     respond(cmd, { messages: historyMessages() });
+    return;
+  }
+  if (cmd.type === "get_available_models") {
+    respond(cmd, {
+      models: [
+        { id: "fake-model", name: "Fake One", provider: "fake" },
+        { id: "other-model", name: "Other", provider: "fake" },
+      ],
+    });
+    return;
+  }
+  if (cmd.type === "get_available_thinking_levels") {
+    respond(cmd, { levels: ["off", "low", "high"] });
+    return;
+  }
+  if (cmd.type === "set_model") {
+    model = { id: cmd.modelId, name: cmd.modelId, provider: cmd.provider };
+    respond(cmd, model);
+    return;
+  }
+  if (cmd.type === "set_thinking_level") {
+    thinkingLevel = cmd.level;
+    respond(cmd, {});
     return;
   }
   if (cmd.type === "abort") {

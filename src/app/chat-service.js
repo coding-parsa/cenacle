@@ -59,8 +59,29 @@ export class ChatService {
     return this.engine.history();
   }
 
+  selection() {
+    return this.engine.selectionSnapshot ? this.engine.selectionSnapshot() : null;
+  }
+
+  /** Everything the model/thinking pickers need, in one round trip. */
+  async options() {
+    const [models, levels] = await Promise.all([
+      this.engine.availableModels(),
+      this.engine.availableThinkingLevels(),
+    ]);
+    return { models, levels, selection: this.selection() };
+  }
+
+  setModel(provider, modelId) {
+    return this.engine.setModel(provider, modelId);
+  }
+
+  setThinking(level) {
+    return this.engine.setThinkingLevel(level);
+  }
+
   snapshot() {
-    return this.session.snapshot();
+    return { ...this.session.snapshot(), selection: this.selection() };
   }
 
   async stop() {

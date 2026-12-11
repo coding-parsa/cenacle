@@ -104,6 +104,23 @@ test("start handshakes with get_state", async () => {
   await engine.stop();
 });
 
+test("model and thinking selection round-trip through pi", async () => {
+  const { engine } = makeEngine();
+  await engine.start();
+  assert.equal(engine.selectionSnapshot().model.id, "fake-model");
+  assert.equal(engine.selectionSnapshot().thinkingLevel, "off");
+
+  const models = await engine.availableModels();
+  assert.deepEqual(models.map((model) => model.id), ["fake-model", "other-model"]);
+  assert.deepEqual(await engine.availableThinkingLevels(), ["off", "low", "high"]);
+
+  const afterModel = await engine.setModel("fake", "other-model");
+  assert.equal(afterModel.model.id, "other-model");
+  const afterThinking = await engine.setThinkingLevel("high");
+  assert.equal(afterThinking.thinkingLevel, "high");
+  assert.equal(engine.selectionSnapshot().model.id, "other-model");
+});
+
 test("a prompt streams text, thinking and tool events as domain events", async () => {
   const { engine } = makeEngine();
   const events = [];

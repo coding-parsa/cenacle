@@ -15,8 +15,18 @@
     </header>
     <main id="log" aria-live="polite"></main>
     <form id="composer">
-      <textarea id="input" rows="2" placeholder="Message pi…  (Enter sends, Shift+Enter is a newline)" autofocus></textarea>
-      <button id="send" type="submit">send</button>
+      <div id="controls">
+        <label class="control">model
+          <select id="model-select" aria-label="model"></select>
+        </label>
+        <label class="control">thinking
+          <select id="thinking-select" aria-label="thinking level"></select>
+        </label>
+      </div>
+      <div id="compose-row">
+        <textarea id="input" rows="2" placeholder="Message pi…  (Enter sends, Shift+Enter is a newline)" autofocus></textarea>
+        <button id="send" type="submit">send</button>
+      </div>
     </form>
     <script type="module" src="./app.js"></script>
   </body>

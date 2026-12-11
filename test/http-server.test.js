@@ -11,8 +11,21 @@ function fakeService() {
   const service = {
     prompts: [],
     aborts: 0,
+    model: null,
+    thinking: null,
     subscribers: () => subs.size,
     snapshot: () => ({ status: "idle", messages: [], queue: { steering: [], followUp: [] } }),
+    async options() {
+      return { models: [{ provider: "fake", id: "one" }], levels: ["off", "high"], selection: null };
+    },
+    async setModel(provider, modelId) {
+      service.model = { provider, modelId };
+      return { model: { provider, id: modelId }, thinkingLevel: "off" };
+    },
+    async setThinking(level) {
+      service.thinking = level;
+      return { model: null, thinkingLevel: level };
+    },
     async prompt(text) {
       service.prompts.push(text);
       return { disposition: "started" };
@@ -107,6 +120,54 @@ test("a rejected prompt is 409 with pi's error", async () => {
   });
   assert.equal(response.status, 409);
   assert.match((await response.json()).error, /busy/);
+  await server.stop();
+});
+
+test("options are read and model/thinking changes are validated", async () => {
+  const { server, url, service } = await makeServer();
+
+  const options = await fetch(`${url}/api/options`);
+  assert.equal(options.status, 200);
+  assert.deepEqual(await options.json(), {
+    models: [{ provider: "fake", id: "one" }],
+    levels: ["off", "high"],
+    selection: null,
+  });
+
+  const json = { "content-type": "application/json" };
+  const badModel = await fetch(`${url}/api/model`, {
+    method: "POST",
+    headers: json,
+    body: JSON.stringify({ provider: "fake" }),
+  });
+  assert.equal(badModel.status, 400);
+  await badModel.text();
+
+  const model = await fetch(`${url}/api/model`, {
+    method: "POST",
+    headers: json,
+    body: JSON.stringify({ provider: "fake", modelId: "two" }),
+  });
+  assert.equal(model.status, 200);
+  assert.equal((await model.json()).ok, true);
+  assert.deepEqual(service.model, { provider: "fake", modelId: "two" });
+
+  const badThinking = await fetch(`${url}/api/thinking`, {
+    method: "POST",
+    headers: json,
+    body: JSON.stringify({}),
+  });
+  assert.equal(badThinking.status, 400);
+  await badThinking.text();
+
+  const thinking = await fetch(`${url}/api/thinking`, {
+    method: "POST",
+    headers: json,
+    body: JSON.stringify({ level: "high" }),
+  });
+  assert.equal(thinking.status, 200);
+  await thinking.json();
+  assert.equal(service.thinking, "high");
   await server.stop();
 });
 

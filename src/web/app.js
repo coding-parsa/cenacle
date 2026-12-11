@@ -1,7 +1,7 @@
 // The UI is a projection: the server owns the conversation and pushes a
 // snapshot after every change. Nothing here decides what a message means.
 
-import { viewModel } from "./render.js";
+import { modelOptions, thinkingOptions, viewModel } from "./render.js";
 
 const log = document.getElementById("log");
 const input = document.getElementById("input");
@@ -9,6 +9,8 @@ const composer = document.getElementById("composer");
 const statusEl = document.getElementById("status");
 const stopBtn = document.getElementById("stop");
 const conn = document.getElementById("conn");
+const modelSelect = document.getElementById("model-select");
+const thinkingSelect = document.getElementById("thinking-select");
 
 let pinned = true;
 
@@ -99,3 +101,53 @@ input.addEventListener("keydown", (event) => {
 });
 
 stopBtn.addEventListener("click", () => fetch("/api/abort", { method: "POST" }));
+
+// Model and thinking pickers: the server owns the truth, we only project it.
+function fillSelect(select, items) {
+  select.replaceChildren();
+  for (const item of items) {
+    const option = document.createElement("option");
+    option.value = item.value;
+    option.textContent = item.label;
+    option.title = item.label;
+    option.selected = item.selected;
+    if (item.provider) option.dataset.provider = item.provider;
+    if (item.modelId) option.dataset.modelId = item.modelId;
+    select.append(option);
+  }
+  select.disabled = items.length === 0;
+}
+
+async function loadOptions() {
+  const response = await fetch("/api/options").catch(() => null);
+  if (!response || !response.ok) {
+    modelSelect.disabled = true;
+    thinkingSelect.disabled = true;
+    return;
+  }
+  const data = await response.json();
+  fillSelect(modelSelect, modelOptions(data.models, data.selection));
+  fillSelect(thinkingSelect, thinkingOptions(data.levels, data.selection));
+}
+
+async function postJson(path, body) {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  }).catch(() => null);
+  return !!response && response.ok;
+}
+
+modelSelect.addEventListener("change", async () => {
+  const option = modelSelect.selectedOptions[0];
+  if (!option) return;
+  await postJson("/api/model", { provider: option.dataset.provider, modelId: option.dataset.modelId });
+  await loadOptions(); // thinking levels depend on the model
+});
+
+thinkingSelect.addEventListener("change", async () => {
+  if (!(await postJson("/api/thinking", { level: thinkingSelect.value }))) await loadOptions();
+});
+
+loadOptions();

@@ -222,6 +222,7 @@ export class PiEngine {
     this.restartTimer = null;
     this.restartAttempt = 0;
     this.stderrTail = [];
+    this.selection = { model: null, thinkingLevel: null };
   }
 
   onEvent(listener) {
@@ -266,9 +267,43 @@ export class PiEngine {
   async spawnAndHandshake() {
     this.spawnChild();
     const state = await this.request("get_state", {}, this.opts.handshakeTimeoutMs);
+    this.applyState(state);
     this.restartAttempt = 0;
     this.emit({ type: "engine_status", status: "idle" });
     return state;
+  }
+
+  /** Keep the model/thinking selection pi reported, so the UI can show it. */
+  applyState(state) {
+    if (!state || typeof state !== "object") return;
+    if ("model" in state) this.selection.model = state.model || null;
+    if ("thinkingLevel" in state) this.selection.thinkingLevel = state.thinkingLevel || null;
+  }
+
+  selectionSnapshot() {
+    return structuredClone(this.selection);
+  }
+
+  async availableModels() {
+    const data = await this.request("get_available_models");
+    return (data && data.models) || [];
+  }
+
+  async availableThinkingLevels() {
+    const data = await this.request("get_available_thinking_levels");
+    return (data && data.levels) || ["off"];
+  }
+
+  async setModel(provider, modelId) {
+    await this.request("set_model", { provider, modelId });
+    this.applyState(await this.request("get_state"));
+    return this.selectionSnapshot();
+  }
+
+  async setThinkingLevel(level) {
+    await this.request("set_thinking_level", { level });
+    this.applyState(await this.request("get_state"));
+    return this.selectionSnapshot();
   }
 
   spawnChild() {

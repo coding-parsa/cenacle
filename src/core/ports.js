@@ -20,6 +20,11 @@
  * @property {(text: string) => Promise<PromptResult>} prompt
  * @property {() => Promise<void>} abort
  * @property {() => Promise<Array<object>>} history
+ * @property {() => {model: object|null, thinkingLevel: string|null}} selectionSnapshot
+ * @property {() => Promise<Array<object>>} availableModels
+ * @property {() => Promise<string[]>} availableThinkingLevels
+ * @property {(provider: string, modelId: string) => Promise<object>} setModel
+ * @property {(level: string) => Promise<object>} setThinkingLevel
  * @property {(listener: (event: object) => void) => (() => void)} onEvent
  * @property {() => Promise<void>} stop
  */

@@ -10,6 +10,27 @@ function fakeEngine() {
     calls,
     started: false,
     stopped: false,
+    selection: { model: { provider: "fake", id: "one" }, thinkingLevel: "low" },
+    selectionSnapshot() {
+      return structuredClone(this.selection);
+    },
+    async availableModels() {
+      return [
+        { provider: "fake", id: "one" },
+        { provider: "fake", id: "two" },
+      ];
+    },
+    async availableThinkingLevels() {
+      return ["off", "low"];
+    },
+    async setModel(provider, modelId) {
+      this.selection.model = { provider, id: modelId };
+      return this.selectionSnapshot();
+    },
+    async setThinkingLevel(level) {
+      this.selection.thinkingLevel = level;
+      return this.selectionSnapshot();
+    },
     async start() {
       this.started = true;
       return { sessionFile: "/tmp/s.jsonl" };
@@ -93,6 +114,23 @@ test("unsubscribe stops delivery but the session keeps applying", async () => {
   engine.emit({ type: "settled" });
   assert.deepEqual(seen, []);
   assert.equal(service.snapshot().status, "idle");
+});
+
+test("options bundle models, levels and the current selection", async () => {
+  const { service } = make();
+  const options = await service.options();
+  assert.equal(options.models.length, 2);
+  assert.deepEqual(options.levels, ["off", "low"]);
+  assert.equal(options.selection.thinkingLevel, "low");
+});
+
+test("model and thinking changes go through the engine and land in the snapshot", async () => {
+  const { service } = make();
+  await service.setModel("fake", "two");
+  await service.setThinking("high");
+  const snap = service.snapshot();
+  assert.equal(snap.selection.model.id, "two");
+  assert.equal(snap.selection.thinkingLevel, "high");
 });
 
 test("stop detaches from the engine and stops it", async () => {
