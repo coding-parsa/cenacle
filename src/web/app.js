@@ -6,10 +6,13 @@ import { comboView, moveIndex, thinkingOptions, viewModel } from "./render.js";
 const log = document.getElementById("log");
 const input = document.getElementById("input");
 const composer = document.getElementById("composer");
-const statusEl = document.getElementById("status");
 const statsEl = document.getElementById("stats");
+const sendBtn = document.getElementById("send");
+const queueChoice = document.getElementById("queue-choice");
+let isWorking = false;
+let pendingText = "";
 const stopBtn = document.getElementById("stop");
-const steerBtn = document.getElementById("steer");
+
 const clearQueueBtn = document.getElementById("clear-queue");
 const newSessionBtn = document.getElementById("new-session");
 const conn = document.getElementById("conn");
@@ -57,12 +60,11 @@ function paintBlock(block) {
 function paint(view) {
   const prevTop = log.scrollTop;
   const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
-  statusEl.textContent = view.status.label + (view.queued ? ` · ${view.queued} queued` : "");
-  statsEl.textContent = view.stats.label;
+  isWorking = view.status.id === "working";
+  sendBtn.classList.toggle("loading", isWorking);
+  statsEl.textContent = view.stats.label + (view.queued ? ` · ${view.queued} queued` : "");
   statsEl.dataset.over = String(view.stats.over);
-  statusEl.dataset.tone = view.status.tone;
-  stopBtn.hidden = view.status.id !== "working";
-  steerBtn.hidden = view.status.id !== "working";
+  stopBtn.hidden = !isWorking;
   clearQueueBtn.hidden = !(view.queued > 0);
   log.replaceChildren();
   for (const message of view.messages) {
@@ -103,10 +105,10 @@ setInterval(() => {
 source.addEventListener("snapshot", onState);
 source.addEventListener("state", onState);
 
-async function sendMessage(mode) {
-  const text = input.value.trim();
+async function sendMessage(mode, presetText) {
+  const text = (presetText ?? input.value).trim();
   if (!text) return;
-  input.value = "";
+  if (presetText === undefined) input.value = "";
   const response = await fetch(mode === "steer" ? "/api/steer" : "/api/prompt", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -117,19 +119,55 @@ async function sendMessage(mode) {
   }
 }
 
+function askHowToSend(text) {
+  pendingText = text;
+  queueChoice.hidden = false;
+  document.getElementById("choice-steer").focus();
+}
+
+function settleChoice(mode) {
+  queueChoice.hidden = true;
+  const text = pendingText;
+  pendingText = "";
+  if (mode) sendMessage(mode, text);
+  else input.value = text;
+  input.focus();
+}
+
+document.getElementById("choice-steer").addEventListener("click", () => settleChoice("steer"));
+document.getElementById("choice-followup").addEventListener("click", () => settleChoice("prompt"));
+document.getElementById("choice-cancel").addEventListener("click", () => settleChoice(null));
+queueChoice.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") settleChoice(null);
+});
+
 composer.addEventListener("submit", (event) => {
   event.preventDefault();
-  sendMessage("prompt");
+  const text = input.value.trim();
+  if (!text) return;
+  if (isWorking) {
+    input.value = "";
+    askHowToSend(text);
+  } else {
+    sendMessage("prompt");
+  }
 });
 
 input.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
-    sendMessage(event.ctrlKey || event.metaKey ? "steer" : "prompt");
+    if (event.ctrlKey || event.metaKey) sendMessage("steer");
+    else if (isWorking) {
+      const text = input.value.trim();
+      if (text) {
+        input.value = "";
+        askHowToSend(text);
+      }
+    } else sendMessage("prompt");
   }
 });
 
-steerBtn.addEventListener("click", () => sendMessage("steer"));
+
 
 stopBtn.addEventListener("click", () => fetch("/api/abort", { method: "POST" }));
 

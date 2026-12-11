@@ -62,9 +62,44 @@ h1 { font-size: 14px; font-weight: 600; margin: 0; letter-spacing: 0.05em; }
 
 .stats { color: var(--dim); margin-left: auto; font-size: 12px; }
 .stats[data-over="true"] { color: var(--warn); }
-.status { color: var(--dim); }
-.status[data-tone="working"] { color: var(--accent); }
-.status[data-tone="error"] { color: var(--err); }
+#send.loading {
+  color: var(--accent);
+  border-color: var(--accent);
+  pointer-events: auto;
+}
+#send.loading::before {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  vertical-align: -1px;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  border-top-color: var(--accent);
+  animation: spin 0.7s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.scrim {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 40;
+}
+.scrim[hidden] { display: none; }
+.dialog {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 16px;
+  max-width: 90vw;
+}
+.dialog p { margin: 0 0 12px; }
+.dialog-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
 button {
   background: var(--panel);

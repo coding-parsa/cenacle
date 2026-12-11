@@ -11,7 +11,6 @@
       <span id="conn" class="conn" title="server-sent events connection"></span>
       <h1>PiDesk Mini</h1>
       <span id="stats" class="stats"></span>
-      <span id="status" class="status" data-tone="idle">idle</span>
       <button id="settings-toggle" type="button" aria-expanded="false" aria-controls="settings">settings</button>
       <button id="new-session" type="button" title="Start a fresh session (the old one stays on disk)">new</button>
       <button id="clear-queue" type="button" hidden>clear queue</button>
@@ -40,10 +39,19 @@
       </section>
       <div id="compose-row">
         <textarea id="input" rows="2" placeholder="Message pi…  (Enter sends, Shift+Enter newline, Ctrl+Enter steers)" autofocus></textarea>
-        <button id="steer" type="button" hidden title="Correct the running turn">steer</button>
         <button id="send" type="submit">send</button>
       </div>
     </form>
+    <div id="queue-choice" class="scrim" hidden>
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="queue-choice-title">
+        <p id="queue-choice-title">Agent is busy — how should this message land?</p>
+        <div class="dialog-actions">
+          <button id="choice-steer" type="button">steer now</button>
+          <button id="choice-followup" type="button">follow up after</button>
+          <button id="choice-cancel" type="button">cancel</button>
+        </div>
+      </div>
+    </div>
     <script type="module" src="./app.js"></script>
   </body>
 </html>
