@@ -46,7 +46,9 @@ h1 { font-size: 14px; font-weight: 600; margin: 0; letter-spacing: 0.05em; }
 }
 .conn[data-on="1"] { background: var(--ok); }
 
-.status { color: var(--dim); margin-left: auto; }
+.stats { color: var(--dim); margin-left: auto; font-size: 12px; }
+.stats[data-over="true"] { color: var(--warn); }
+.status { color: var(--dim); }
 .status[data-tone="working"] { color: var(--accent); }
 .status[data-tone="error"] { color: var(--err); }
 

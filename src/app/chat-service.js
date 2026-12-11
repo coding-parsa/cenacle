@@ -20,6 +20,8 @@ export class ChatService {
     this.subscribers = new Set();
     this.compactionThresholdTokens = compactionThresholdTokens;
     this.compactionPromise = Promise.resolve();
+    this.stats = null;
+    this.statsPromise = Promise.resolve();
     this.off = engine.onEvent((event) => this.receive(event));
   }
 
@@ -32,7 +34,31 @@ export class ChatService {
         // one broken subscriber must never take the engine down
       }
     }
-    if (event.type === "settled") this.maybeCompact();
+    if (event.type === "settled") {
+      this.refreshStats();
+      this.maybeCompact();
+    }
+  }
+
+  /** Cache pi's session stats for the header; failures leave the last reading. */
+  refreshStats() {
+    if (!this.engine.sessionStats) return this.statsPromise;
+    this.statsPromise = (async () => {
+      try {
+        const data = await this.engine.sessionStats();
+        const usage = (data && data.contextUsage) || {};
+        this.stats = {
+          contextTokens: usage.tokens ?? null,
+          contextWindow: usage.contextWindow ?? null,
+          percent: usage.percent ?? null,
+          cost: data && data.cost != null ? data.cost : 0,
+        };
+        this.receive({ type: "stats", stats: this.stats });
+      } catch {
+        // the header keeps the last reading; the next settle refreshes it
+      }
+    })();
+    return this.statsPromise;
   }
 
   setCompactionThreshold(value) {
@@ -144,6 +170,7 @@ export class ChatService {
       ...this.session.snapshot(),
       selection: this.selection(),
       compactionThresholdTokens: this.compactionThresholdTokens,
+      stats: this.stats,
     };
   }
 

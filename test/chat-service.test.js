@@ -13,7 +13,11 @@ function fakeEngine() {
     contextTokens: 500,
     compactions: 0,
     async sessionStats() {
-      return { contextUsage: { tokens: this.contextTokens, contextWindow: 1000, percent: null } };
+      return {
+        contextUsage: { tokens: this.contextTokens, contextWindow: 1000, percent: this.contextTokens ? 50 : null },
+        cost: 0.42,
+        totalMessages: 7,
+      };
     },
     async compact() {
       this.compactions += 1;
@@ -184,6 +188,17 @@ test("the threshold rides in the snapshot and options", async () => {
   assert.equal((await service.options()).compactionThresholdTokens, 1234);
   service.setCompactionThreshold(null);
   assert.equal(service.snapshot().compactionThresholdTokens, null);
+});
+
+test("settled refreshes session stats into the snapshot", async () => {
+  const { engine, service } = make();
+  assert.equal(service.snapshot().stats, null);
+  service.receive({ type: "settled" });
+  await service.statsPromise;
+  const stats = service.snapshot().stats;
+  assert.equal(stats.contextTokens, engine.contextTokens);
+  assert.equal(stats.contextWindow, 1000);
+  assert.equal(stats.cost, 0.42);
 });
 
 test("abort is forwarded to the engine", async () => {

@@ -7,6 +7,7 @@ const log = document.getElementById("log");
 const input = document.getElementById("input");
 const composer = document.getElementById("composer");
 const statusEl = document.getElementById("status");
+const statsEl = document.getElementById("stats");
 const stopBtn = document.getElementById("stop");
 const steerBtn = document.getElementById("steer");
 const clearQueueBtn = document.getElementById("clear-queue");
@@ -56,6 +57,8 @@ function paintBlock(block) {
 function paint(view) {
   const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
   statusEl.textContent = view.status.label + (view.queued ? ` · ${view.queued} queued` : "");
+  statsEl.textContent = view.stats.label;
+  statsEl.dataset.over = String(view.stats.over);
   statusEl.dataset.tone = view.status.tone;
   stopBtn.hidden = view.status.id !== "working";
   steerBtn.hidden = view.status.id !== "working";

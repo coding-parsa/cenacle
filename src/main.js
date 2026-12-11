@@ -43,6 +43,7 @@ try {
 }
 
 if (started) {
+  await service.refreshStats();
   try {
     for (const event of await service.history()) service.receive(event);
   } catch (err) {

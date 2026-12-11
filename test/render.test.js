@@ -1,6 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { blockView, comboView, filterModels, messageView, modelChoices, moveIndex, statusView, thinkingOptions, toolSummary, viewModel } from "../src/web/render.js";
+import { blockView, comboView, filterModels, fmtTokens, messageView, modelChoices, moveIndex, statsView, statusView, thinkingOptions, toolSummary, viewModel } from "../src/web/render.js";
+
+test("fmtTokens compacts big counts", () => {
+  assert.equal(fmtTokens(950), "950");
+  assert.equal(fmtTokens(182000), "182k");
+  assert.equal(fmtTokens(1500000), "1.5M");
+  assert.equal(fmtTokens(null), "—");
+});
+
+test("stats view labels context, percent and cost, and flags over-threshold", () => {
+  const stats = { contextTokens: 182000, contextWindow: 200000, percent: 91, cost: 0.42 };
+  assert.equal(statsView(stats, null).label, "182k/200k · 91% · $0.42");
+  assert.equal(statsView(stats, null).over, false);
+  assert.equal(statsView(stats, 100000).over, true);
+  assert.deepEqual(statsView(null, 100), { label: "", over: false });
+  assert.equal(statsView({ contextTokens: null, contextWindow: 1000, percent: null, cost: 0 }, null).label, "—/1k · $0.00");
+});
 
 test("status view names the three states", () => {
   assert.equal(statusView("idle").label, "idle");
@@ -128,4 +144,14 @@ test("the whole view model counts the queue", () => {
   assert.equal(view.status.label, "working…");
   assert.equal(view.messages.length, 1);
   assert.equal(view.queued, 3);
+  assert.deepEqual(view.stats, { label: "", over: false });
+  const rich = viewModel({
+    status: "idle",
+    messages: [],
+    queue: { steering: [], followUp: [] },
+    stats: { contextTokens: 300000, contextWindow: 400000, percent: 75, cost: 1 },
+    compactionThresholdTokens: 240000,
+  });
+  assert.equal(rich.stats.label, "300k/400k · 75% · $1.00");
+  assert.equal(rich.stats.over, true);
 });

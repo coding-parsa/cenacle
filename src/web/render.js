@@ -1,6 +1,28 @@
 // Pure view models: snapshot in, plain objects out. app.js turns them into DOM
 // nodes with textContent, so nothing here can inject markup.
 
+export function fmtTokens(n) {
+  if (n == null || !Number.isFinite(n)) return "—";
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  if (n >= 1_000) return `${Math.round(n / 1_000)}k`;
+  return String(Math.round(n));
+}
+
+/** Header stats: live context size, window fill, session cost; over = past the compact tripwire. */
+export function statsView(stats, thresholdTokens) {
+  if (!stats) return { label: "", over: false };
+  const parts = [`${fmtTokens(stats.contextTokens)}/${fmtTokens(stats.contextWindow)}`];
+  if (stats.percent != null) parts.push(`${Math.round(stats.percent)}%`);
+  parts.push(`$${Number(stats.cost || 0).toFixed(2)}`);
+  return {
+    label: parts.join(" · "),
+    over:
+      stats.contextTokens != null &&
+      thresholdTokens != null &&
+      stats.contextTokens > thresholdTokens,
+  };
+}
+
 export function statusView(status) {
   const label = status === "working" ? "working…" : status;
   return { id: status, label, tone: status };
@@ -105,5 +127,6 @@ export function viewModel(snapshot) {
     status: statusView(snapshot.status || "idle"),
     messages: (snapshot.messages || []).map(messageView),
     queued: (queue.steering || []).length + (queue.followUp || []).length,
+    stats: statsView(snapshot.stats || null, snapshot.compactionThresholdTokens ?? null),
   };
 }
