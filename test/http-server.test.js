@@ -6,6 +6,8 @@ import path from "node:path";
 import { createHttpServer } from "../src/adapters/http-server.js";
 import { PromptRejected } from "../src/app/chat-service.js";
 import { AuditLog } from "../src/board/audit-log.js";
+import { BoardStore } from "../src/board/board-store.js";
+import { CardScheduler } from "../src/board/scheduler.js";
 
 function fakeService() {
   const subs = new Set();
@@ -90,6 +92,49 @@ async function makeServer(service = fakeService(), options = {}) {
   await server.start();
   return { server, service, url: server.url };
 }
+
+test("run endpoint reports the real disposition: blocked dep is refused, unmet dep waits", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pidesk-runstate-"));
+  const board = new BoardStore({ file: path.join(dir, "board.json") });
+  const dead = await board.createCard({ title: "Dead", goal: "g", scope: ["d.txt"] });
+  await board.setStatus(dead.id, "blocked", { failReason: "dirty base" });
+  const child = await board.createCard({ title: "Child", goal: "g", scope: ["c.txt"], deps: [dead.id] });
+  const pending = await board.createCard({ title: "Pending", goal: "g", scope: ["p.txt"] });
+  const waiter = await board.createCard({ title: "Waiter", goal: "g", scope: ["w.txt"], deps: [pending.id] });
+  const free = await board.createCard({ title: "Free", goal: "g", scope: ["f.txt"] });
+  const scheduler = new CardScheduler({
+    board,
+    availableBytes: () => 1 << 30,
+    runner: {
+      async runCard(id) {
+        await board.setStatus(id, "running");
+        await new Promise((r) => setTimeout(r, 20));
+        await board.setStatus(id, "review");
+        await board.setStatus(id, "merged");
+        return { status: "merged" };
+      },
+    },
+  });
+  const { server, url } = await makeServer(fakeService(), {
+    board,
+    scheduler,
+    runner: { runCard: (id) => scheduler.enqueue(id) },
+  });
+  const refused = await fetch(`${url}/api/board/cards/${child.id}/run`, { method: "POST" });
+  assert.equal(refused.status, 409);
+  assert.match((await refused.json()).error, new RegExp(`cannot start: dependency ${dead.id} is blocked`));
+  const waiting = await fetch(`${url}/api/board/cards/${waiter.id}/run`, { method: "POST" });
+  assert.equal(waiting.status, 202);
+  const waitingBody = await waiting.json();
+  assert.equal(waitingBody.state, "waiting-deps");
+  assert.match(waitingBody.reason, new RegExp(pending.id));
+  const started = await fetch(`${url}/api/board/cards/${free.id}/run`, { method: "POST" });
+  assert.equal(started.status, 202);
+  assert.equal((await started.json()).state, "running");
+  for (let i = 0; i < 100 && board.getCard(free.id).status !== "merged"; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(board.getCard(free.id).status, "merged");
+  await server.stop();
+});
 
 test("audit endpoint serves newest-first events with filters; bad params are 400", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pidesk-audit-"));

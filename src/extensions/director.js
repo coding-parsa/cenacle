@@ -72,11 +72,26 @@ export default function directorTools(pi) {
     },
   });
 
+  // The run endpoints report the card's real disposition. A queued card
+  // is normally just waiting (deps/scope/memory) — never dress that up as
+  // "started", or the director goes polling a board that will not change.
+  const runLine = (id, body) => {
+    const state = body?.state || "started";
+    const why = body?.reason ? ` — ${body.reason}` : "";
+    if (state === "running" || state === "started" || state === "ready") return `started ${id} — running in the background`;
+    if (state === "waiting-deps") return `${id} queued${why}; will auto-start when its dependencies merge`;
+    if (state === "waiting-scope") return `${id} queued${why}; will auto-start when the scope frees`;
+    if (state === "waiting-memory") return `${id} queued${why}; will auto-start when memory allows`;
+    return `${id}: ${state}${why}`;
+  };
+  const RUN_FOOTER =
+    "You will be woken via a board update when it finishes. Do NOT poll board_list_cards to watch it — a queued card is waiting on deps/scope/memory, not broken; audit_search explains any card. End your turn now.";
+
   pi.registerTool({
     name: "board_run_card",
     label: "Run board card",
     description:
-      "Start one queued card in the background (worker + merge) and return immediately. Cards also auto-start as soon as their deps are merged and their scope is free, so this is an explicit/idempotent trigger, not a requirement. You will be woken via a board update when it finishes.",
+      "Start one queued card in the background (worker + merge) and return immediately with its real disposition: running, or queued (waiting on deps/scope/memory, with the reason), or refused when it can never start (e.g. a dependency is blocked/failed). Cards also auto-start as soon as their deps are merged and their scope is free, so this is an explicit/idempotent trigger, not a requirement. You will be woken via a board update when it finishes — never poll to watch it.",
     parameters: {
       type: "object",
       properties: { id: { type: "string" } },
@@ -88,7 +103,7 @@ export default function directorTools(pi) {
       if (started.status !== 202) {
         return result(`run refused (HTTP ${started.status}): ${started.body.error || ""}`);
       }
-      return result(`started ${params.id} — it runs in the background; you will be woken via a board update when it finishes. End your turn now.`);
+      return result(`${runLine(params.id, started.body)}. ${RUN_FOOTER}`);
     },
   });
 
@@ -96,7 +111,7 @@ export default function directorTools(pi) {
     name: "board_run_many",
     label: "Run board cards in parallel",
     description:
-      "Start several independent cards at once in the background (the scheduler runs them in parallel worktrees) and return immediately. You will be woken via board updates as each finishes. Prefer this over board_run_card when cards do not depend on each other.",
+      "Start several independent cards at once in the background (the scheduler runs them in parallel worktrees) and return immediately, with each card's real disposition (running / queued waiting-on-deps|scope|memory / refused with reason). You will be woken via board updates as each finishes — never poll to watch them. Prefer this over board_run_card when cards do not depend on each other.",
     parameters: {
       type: "object",
       properties: { ids: { type: "array", items: { type: "string" } } },
@@ -113,12 +128,10 @@ export default function directorTools(pi) {
         if (started.status !== 202) {
           lines.push(`${id}: refused (HTTP ${started.status}): ${started.body.error || ""}`);
         } else {
-          pending.add(id);
+          pending.add(runLine(id, started.body));
         }
       }
-      return result(
-        [...lines, ...[...pending].map((id) => `started ${id}`), "They run in parallel in the background; you will be woken via board updates as each finishes. End your turn now."].join("\n"),
-      );
+      return result([...lines, ...pending, RUN_FOOTER].join("\n"));
     },
   });
 

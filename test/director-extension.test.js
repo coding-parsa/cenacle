@@ -115,6 +115,20 @@ test("bot_list leads with the general bot, then specialists; general alone is no
   assert.match(textOf(await none.tools.get("bot_list").execute("c1", {})), /No bots yet/);
 });
 
+test("run_card reports a waiting card as queued (never a bare 'started') and forbids polling", async () => {
+  const { tools } = setup(async (url) => {
+    if (String(url).endsWith("/run")) {
+      return jsonResponse(202, { started: "t8", state: "waiting-deps", reason: "waiting for t7 to merge" });
+    }
+    throw new Error("must not poll");
+  });
+  const text = textOf(await tools.get("board_run_card").execute("c1", { id: "t8" }));
+  assert.match(text, /queued/);
+  assert.match(text, /t7/);
+  assert.doesNotMatch(text, /started t8 — it runs/);
+  assert.match(text, /Do NOT poll/);
+});
+
 test("run_card returns started immediately and never polls", async () => {
   let polls = 0;
   const { tools } = setup(async (url) => {

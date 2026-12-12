@@ -105,6 +105,7 @@ export function createHttpServer({
   onSessionReset = null,
   getBaseSha = async () => null,
   audit = null,
+  scheduler = null,
 }) {
   const clients = new Set();
 
@@ -581,13 +582,22 @@ export function createHttpServer({
         return sendJson(res, 404, { error: `card not found: ${id}` });
       }
       if (card && (card.status === "running" || card.status === "review")) {
-        return sendJson(res, 202, { started: id, alreadyRunning: true }); // auto-started already
+        return sendJson(res, 202, { started: id, alreadyRunning: true, state: "running" }); // auto-started already
       }
       if (card && card.status !== "queued") {
         return sendJson(res, 409, { error: `card ${id} is ${card.status}, not queued` });
       }
       runner.runCard(id).catch(() => {}); // scheduler queues it; outcome lands on the board
-      return sendJson(res, 202, { started: id });
+      // Report the REAL disposition, not a bare "started": a card whose
+      // dependency is dead can never start (refuse it loudly), and a card
+      // merely waiting on deps/scope/memory is queued, not running —
+      // claiming otherwise sends the director off polling a board that
+      // will never change.
+      const disposition = scheduler && typeof scheduler.describe === "function" ? scheduler.describe(id) : { state: "started" };
+      if (disposition.state === "blocked") {
+        return sendJson(res, 409, { error: `card ${id} cannot start: ${disposition.reason}` });
+      }
+      return sendJson(res, 202, { started: id, state: disposition.state, reason: disposition.reason || null });
     }
     if (pathname === "/api/compaction-threshold") {
       if (req.method !== "POST") return methodNotAllowed(res, "POST");

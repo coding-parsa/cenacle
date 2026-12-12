@@ -38,3 +38,8 @@ directors. The user never needs to know git exists.
   off), and the director/bot reporting contract is: speak to the user
   only for a decision, a blocker, or finished work — briefly, never
   narrating tool traffic or pasting reports (2026-12-12).
+- Run tools tell the truth about dispositions: a card that can never
+  start (dead dependency) settles AND persists `blocked` naming the dep,
+  and `board_run_*` report running vs queued-waiting (deps/scope/memory)
+  instead of a bare "started" — a false "started" once sent the prod
+  director into a polling + bash-diagnosis loop (2026-12-12).

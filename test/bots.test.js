@@ -22,6 +22,8 @@ test("director and bot prompts carry the calm reporting contract", () => {
   assert.match(main, /REPORTING TO THE USER/);
   assert.match(main, /NEVER narrate tool traffic/);
   assert.match(main, /end the turn with NO message/);
+  assert.match(main, /never diagnose scheduler\/worker problems with shell commands/);
+  assert.match(main, /never offer to bypass the board/);
   const botService = fs.readFileSync(new URL("../src/app/bot-service.js", import.meta.url), "utf8");
   assert.match(botService, /REPORTING:/);
   assert.match(botService, /never narrate tool calls/);

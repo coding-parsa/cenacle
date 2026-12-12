@@ -23,7 +23,13 @@ magic number. Reach the highest parallelism the workload allows.
   0 means "exhausted" (capacity 1, serial progress); only a
   throwing/garbage probe is treated as unlimited, never as a blocker.
   Attack-pass additions: enqueue of an unknown card settles `failed` and
-  a vanished dep settles `blocked` (neither can hang a caller); cards
+  a vanished dep settles `blocked` (neither can hang a caller) — and a
+  dead-dep settle is now also persisted as `blocked` on the board naming
+  the dependency (2026-12-12 prod incident: t8/t9 sat `queued` forever
+  while the run tools claimed "started", sending the director into a
+  polling loop). Run endpoints therefore report the real disposition
+  (`scheduler.describe`: running / waiting-deps|scope|memory / blocked →
+  refused 409), never a bare "started" for a card that cannot start; cards
   stranded in `review` by a kill between the review→merged transitions
   are requeued by the sweep like `running` ones; the runner clears a
   crashed worktree's stale `index.lock`/merge state on reuse and treats

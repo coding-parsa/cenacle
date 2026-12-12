@@ -241,6 +241,41 @@ test("attack: same-scope successor auto-starts after its predecessor fails", asy
   assert.equal(board.getCard(b.id).status, "merged");
 });
 
+test("attack: dead-dep settle persists blocked on the board, naming the dep", async () => {
+  const board = tempBoard();
+  const dep = await board.createCard(card({ title: "Dep", scope: ["d.txt"] }));
+  await board.setStatus(dep.id, "blocked", { failReason: "dirty base" });
+  const a = await board.createCard(card({ title: "A", scope: ["a.txt"], deps: [dep.id] }));
+  const scheduler = new CardScheduler({ board, runner: fakeRunner(board) });
+  const result = await settleWithin(scheduler.enqueue(a.id));
+  assert.equal(result.status, "blocked");
+  for (let i = 0; i < 100 && board.getCard(a.id).status !== "blocked"; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(board.getCard(a.id).status, "blocked"); // not queued forever
+  assert.match(board.getCard(a.id).failReason || "", new RegExp(`dependency ${dep.id} is blocked`));
+});
+
+test("describe reports missing / waiting-deps / blocked / waiting-scope honestly", async () => {
+  const board = tempBoard();
+  const dep = await board.createCard(card({ title: "Dep", scope: ["d.txt"] }));
+  const a = await board.createCard(card({ title: "A", scope: ["a.txt"], deps: [dep.id] }));
+  const scheduler = new CardScheduler({ board, runner: fakeRunner(board, { delayMs: 40 }), availableBytes: () => 1 << 30 });
+  assert.deepEqual(scheduler.describe("t999"), { state: "missing" });
+  const waiting = scheduler.describe(a.id);
+  assert.equal(waiting.state, "waiting-deps");
+  assert.match(waiting.reason, new RegExp(dep.id));
+  await board.setStatus(dep.id, "blocked", { failReason: "nope" });
+  const blocked = scheduler.describe(a.id);
+  assert.equal(blocked.state, "blocked");
+  assert.match(blocked.reason, new RegExp(`dependency ${dep.id} is blocked`));
+  const x = await board.createCard(card({ title: "X", scope: ["src/"] }));
+  const y = await board.createCard(card({ title: "Y", scope: ["src/y.js"] }));
+  const px = scheduler.enqueue(x.id);
+  for (let i = 0; i < 100 && scheduler.describe(x.id).state !== "running"; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(scheduler.describe(x.id).state, "running");
+  assert.equal(scheduler.describe(y.id).state, "waiting-scope");
+  await px;
+});
+
 test("overlapping scopes are serialized by nextRunnable", async () => {
   const board = tempBoard();
   const a = await board.createCard(card({ title: "A", scope: ["src/"] }));

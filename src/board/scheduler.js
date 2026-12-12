@@ -69,6 +69,43 @@ export class CardScheduler {
     return this.running.size < capacity;
   }
 
+  /** The honest disposition of one card right now — what the run
+   *  endpoints report instead of a bare "started". A queued card is
+   *  normally waiting (deps/scope/memory); only `blocked` is terminal. */
+  describe(id) {
+    let card;
+    try {
+      card = this.board.getCard(id);
+    } catch {
+      return { state: "missing" };
+    }
+    if (card.status === "merged" || card.status === "failed" || card.status === "blocked") {
+      return { state: "terminal", status: card.status };
+    }
+    if (this.running.has(id) || card.status === "running" || card.status === "review") {
+      return { state: "running" };
+    }
+    const byId = new Map(this.board.listCards().map((c) => [c.id, c]));
+    const deadDep = (card.deps || []).find((dep) => {
+      const s = byId.get(dep)?.status;
+      return s === undefined || s === "failed" || s === "blocked";
+    });
+    if (deadDep) {
+      return { state: "blocked", reason: `dependency ${deadDep} is ${byId.get(deadDep)?.status || "missing"}` };
+    }
+    const unmet = (card.deps || []).filter((dep) => byId.get(dep)?.status !== "merged");
+    if (unmet.length) {
+      return { state: "waiting-deps", reason: `waiting for ${unmet.join(", ")} to merge` };
+    }
+    if (this.overlapsRunning(card)) {
+      return { state: "waiting-scope", reason: "another running card overlaps its scope" };
+    }
+    if (!this.canAdmit()) {
+      return { state: "waiting-memory", reason: "waiting for memory headroom" };
+    }
+    return { state: "ready" };
+  }
+
   overlapsRunning(card) {
     for (const other of this.running.values()) {
       if (scopesOverlap(card.scope || [], other.scope || [])) return true;
@@ -125,17 +162,28 @@ export class CardScheduler {
           continue;
         }
         const byId = new Map(this.board.listCards().map((c) => [c.id, c]));
-        const dead = (card.deps || []).some((dep) => {
+        const deadDep = (card.deps || []).find((dep) => {
           const s = byId.get(dep)?.status;
           return s === undefined || s === "failed" || s === "blocked"; // vanished dep (corrupt board) is dead too
         });
-        if (dead) {
+        if (deadDep) {
+          const deadStatus = byId.get(deadDep)?.status || "missing";
           const entry = this.pending.get(id);
           this.pending.delete(id);
           this.desired.delete(id);
           this.deferReasons.delete(id);
           this.#audit({ actor: "scheduler", type: "card_settled", cardId: id, botId: card.botId || null, status: "blocked", reason: "deps unmet" });
           if (entry) entry.settle({ status: "blocked", reason: "deps unmet" });
+          // Persist the block: a card settled only in the scheduler's
+          // promise would sit "queued" on the board forever (the UI and
+          // the director would wait on it forever) and never wake anyone.
+          if (card.status === "queued") {
+            this.board
+              .setStatus(id, "blocked", {
+                failReason: `dependency ${deadDep} is ${deadStatus} — cannot start; fix/requeue the dependency or create a replacement card`,
+              })
+              .catch(() => {});
+          }
           settledAny = true;
         }
       }
