@@ -847,7 +847,8 @@ function activeNav() {
 function paintVoiceBar(state, info = {}) {
   if (!voiceBar) return;
   lastVoiceInfo = info;
-  voiceBar.dataset.state = voiceMuted && state !== "off" ? "muted" : state;
+  voiceBar.dataset.state = state;
+  voiceBar.classList.toggle("muted", voiceMuted && state !== "off");
   const mutedText = voiceLangNow === "en" ? "Microphone muted" : "میکروفون بی‌صدا است";
   if (voiceStateEl) {
     voiceStateEl.textContent =
@@ -871,7 +872,7 @@ function paintVoiceBar(state, info = {}) {
   }
   const draftText = info.draft || info.lastDraft || "";
   if (voiceDraftRow) voiceDraftRow.hidden = !draftText || state === "recording" || state === "readback";
-  if (voiceDraftEl) voiceDraftEl.textContent = draftText;
+  if (voiceDraftEl) voiceDraftEl.textContent = state === "confirm" ? "" : draftText; // live area already shows it big
   const noNav = !activeNav().current();
   for (const btn of [voicePrevBtn, voiceRepeatBtn, voiceNextBtn]) if (btn) btn.disabled = noNav;
 }
@@ -1102,6 +1103,7 @@ function applyVoice(on) {
       setVoiceNotice(voiceLangNow === "en" ? "This device has no speech output." : "این دستگاه صدای خواندن ندارد.");
     }
     startRecognitionLoop();
+    voiceEndBtn?.focus();
   } else {
     voiceSession.disable();
     stopRecognitionLoop();
@@ -1147,12 +1149,37 @@ voiceMuteBtn?.addEventListener("click", () => {
   else startRecognitionLoop();
   paintVoiceBar(voiceSession.state, lastVoiceInfo);
 });
-// Escape leaves voice mode — unless a dialog above us claims the key
-// first (the queue-choice popup handles its own Escape in the bubble).
+function voiceFocusables() {
+  return [...voiceBar.querySelectorAll("button:not([disabled]), select, [tabindex]")].filter(
+    (el) => el.offsetParent !== null || el === document.activeElement,
+  );
+}
+// Escape leaves voice mode — unless a dialog/settings above claims the
+// key first (same yielding rule as the board drawer). Tab is trapped
+// inside the overlay so focus never lands on the covered-up chat UI.
 document.addEventListener(
   "keydown",
   (event) => {
-    if (event.key === "Escape" && voiceEnabled && queueChoice.hidden) applyVoice(false);
+    if (!voiceEnabled) return;
+    if (event.key === "Escape" && voiceEnabled && !modalAboveDrawerOpen()) {
+      event.stopPropagation();
+      applyVoice(false);
+      return;
+    }
+    if (event.key === "Tab") {
+      const focusables = voiceFocusables();
+      if (!focusables.length) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey && (active === first || !voiceBar.contains(active))) {
+        last.focus();
+        event.preventDefault();
+      } else if (!event.shiftKey && (active === last || !voiceBar.contains(active))) {
+        first.focus();
+        event.preventDefault();
+      }
+    }
   },
   true,
 );

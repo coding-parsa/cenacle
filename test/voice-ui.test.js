@@ -34,6 +34,10 @@ test("voice wiring: session, recognition adapter, TTS adapter, persistence, flag
   assert.match(app, /getElementById\("voice-mute"\)/);
   assert.match(app, /currentCaption/);
   assert.match(app, /voiceMuted/);
+  assert.match(app, /voiceEnabled && !modalAboveDrawerOpen\(\)/); // Escape yields to dialogs above
+  assert.match(app, /classList\.toggle\("muted"/); // muted is a class, not a fake state
+  assert.match(app, /voiceFocusables/); // Tab trap inside the overlay
+  assert.match(app, /voiceDraftEl\.textContent = state === "confirm"/); // no duplicated draft text
 });
 
 test("voice CSS: full-screen overlay, animated orb, round controls", () => {
@@ -46,5 +50,7 @@ test("voice CSS: full-screen overlay, animated orb, round controls", () => {
   assert.match(css, /#voice-bar\[data-state="speaking"\] \.orb-bars/);
   assert.match(css, /\.voice-btn\.voice-round/);
   assert.match(css, /\.voice-end/);
+  assert.match(css, /#voice-bar\.muted \.voice-orb/);
+  assert.match(css, /\.voice-live \{[^}]*max-height/s);
   assert.match(css, /prefers-reduced-motion/);
 });
