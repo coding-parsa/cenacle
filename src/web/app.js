@@ -338,6 +338,21 @@ settingsToggle.addEventListener("click", () => {
   settingsToggle.setAttribute("aria-expanded", String(!settingsPanel.hidden));
   if (!settingsPanel.hidden) compactInput.focus();
 });
+// The settings popover lives outside the composer (visible in bot view too):
+// Escape and outside clicks close it like a normal popover. Card-dialog
+// Escape is capture-phase and stops propagation, so layers close one by one.
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !settingsPanel.hidden) {
+    settingsPanel.hidden = true;
+    settingsToggle.setAttribute("aria-expanded", "false");
+  }
+});
+document.addEventListener("click", (event) => {
+  if (settingsPanel.hidden) return;
+  if (event.target.closest("#settings") || event.target.closest("#settings-toggle")) return;
+  settingsPanel.hidden = true;
+  settingsToggle.setAttribute("aria-expanded", "false");
+});
 
 compactInput.addEventListener("keydown", (event) => {
   if (event.key === "Enter") {
@@ -415,7 +430,7 @@ boardCloseBtn.addEventListener("click", () => setBoardOpen(false, { focusToggle:
 boardScrim.addEventListener("click", () => setBoardOpen(false));
 // A modal above the drawer (worker activity, queue choice) owns Escape and
 // Tab while it is open — the drawer must not close or steal focus under it.
-const modalAboveDrawerOpen = () => !cardActivityDialog.hidden || !queueChoice.hidden;
+const modalAboveDrawerOpen = () => !cardActivityDialog.hidden || !queueChoice.hidden || !settingsPanel.hidden;
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && document.body.classList.contains("board-open") && !modalAboveDrawerOpen()) {
     setBoardOpen(false, { focusToggle: true });

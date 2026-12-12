@@ -421,12 +421,22 @@ button:hover { border-color: var(--accent); }
   width: 90px;
 }
 .control input[type="number"]:focus { outline: none; border-color: var(--accent); }
+/* Settings is a popover under the header (outside #composer) so the toggle
+   works in bot view too, where the main composer is hidden. */
 #settings {
-  margin-top: 10px;
+  position: fixed;
+  top: 64px;
+  right: 16px;
+  z-index: 35;
+  width: min(360px, calc(100vw - 32px));
+  max-height: calc(100dvh - 80px);
+  overflow-y: auto;
+  margin: 0;
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--panel);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -551,6 +561,7 @@ button:hover { border-color: var(--accent); }
   .shell { grid-template-columns: minmax(0, 1fr); padding: 0 12px; }
   .main-col > * { min-width: 0; }
   body.board-open { overflow: hidden; }
+  #settings { top: 84px; }
 
   header { flex-wrap: wrap; row-gap: 6px; padding: 10px 0; }
   header #conn { order: 1; }

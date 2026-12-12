@@ -73,6 +73,15 @@ test("bot view has model + thinking pickers like the main chat", () => {
   assert.match(css, /#bot-model-list/);
 });
 
+test("settings popover lives outside the composer so it opens in bot view too", () => {
+  const formAt = html.indexOf('id="composer"');
+  const settingsAt = html.indexOf('id="settings"');
+  const formEnd = html.indexOf("</form>", formAt);
+  assert.ok(settingsAt > -1 && (settingsAt < formAt || settingsAt > formEnd), "settings panel must not be inside #composer (hidden in bot mode)");
+  assert.match(css, /#settings \{[^}]*position:\s*fixed/s);
+  assert.match(app, /settingsPanel\.hidden/); // drawer Escape/trap yield to the open popover
+});
+
 test("small screens stack controls and keep targets tappable", () => {
   assert.match(css, /@media \(max-width: 640px\)/);
   assert.match(css, /@media \(max-width: 420px\)/);

@@ -19,6 +19,13 @@
           <button id="clear-queue" type="button" hidden>clear queue</button>
           <button id="stop" type="button" hidden>stop</button>
         </header>
+        <section id="settings" hidden aria-label="settings">
+          <h2>Settings</h2>
+          <label class="control" title="Auto-compact at the end of a run when context exceeds this many tokens (empty = off)">auto-compact above (tokens)
+            <input id="compact-threshold" type="number" min="0" step="1000" placeholder="off" aria-label="auto-compact threshold tokens" />
+          </label>
+          <p class="hint">Empty means off. Checked at the end of each run; pi compacts once and the chat notices the result.</p>
+        </section>
         <main id="log" aria-live="polite"></main>
         <section id="bot-view" class="bot-view" hidden aria-label="bot chat">
           <div class="bot-view-head">
@@ -61,13 +68,6 @@
               <select id="thinking-select" aria-label="thinking level"></select>
             </label>
           </div>
-          <section id="settings" hidden aria-label="settings">
-            <h2>Settings</h2>
-            <label class="control" title="Auto-compact at the end of a run when context exceeds this many tokens (empty = off)">auto-compact above (tokens)
-              <input id="compact-threshold" type="number" min="0" step="1000" placeholder="off" aria-label="auto-compact threshold tokens" />
-            </label>
-            <p class="hint">Empty means off. Checked at the end of each run; pi compacts once and the chat notices the result.</p>
-          </section>
           <div id="compose-row">
             <textarea id="input" rows="2" placeholder="Message pi…  (Enter sends, Shift+Enter newline, Ctrl+Enter steers)" autofocus></textarea>
             <button id="send" type="submit">send</button>
