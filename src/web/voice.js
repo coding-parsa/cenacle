@@ -217,6 +217,85 @@ export function collectSpeakable(messages, spokenKeys) {
   return out;
 }
 
+/**
+ * Chunked speaking over an injected utterance driver, with a per-chunk
+ * WATCHDOG: some platforms drop an utterance with no end/error event at
+ * all (Android Chrome without a user gesture, Linux browsers with zero
+ * voices parking the queue in "pending" — probed live 2026-12-12).
+ * Without the watchdog the caller hangs in "speaking" forever and the
+ * whole voice loop dies silently. With it, speech always terminates:
+ * real end/error, the watchdog, or cancel().
+ */
+export class ChunkSpeaker {
+  constructor({
+    createUtterance,
+    speakUtterance,
+    cancelAll,
+    setTimer = (fn, ms) => setTimeout(fn, ms),
+    clearTimer = (h) => clearTimeout(h),
+    msPerChar = 140,
+    minChunkMs = 2_500,
+  } = {}) {
+    this.createUtterance = createUtterance;
+    this.speakUtterance = speakUtterance;
+    this.cancelAll = cancelAll;
+    this.setTimer = setTimer;
+    this.clearTimer = clearTimer;
+    this.msPerChar = msPerChar;
+    this.minChunkMs = minChunkMs;
+    this.token = 0;
+  }
+
+  speak(text, onend) {
+    const token = ++this.token;
+    const chunks = splitForSpeech(text);
+    let i = 0;
+    let finished = false;
+    let watchdog = null;
+    const clearWatch = () => {
+      if (watchdog != null) {
+        this.clearTimer(watchdog);
+        watchdog = null;
+      }
+    };
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      clearWatch();
+      if (token === this.token) onend?.();
+    };
+    const next = () => {
+      if (token !== this.token || finished) return;
+      if (i >= chunks.length) {
+        finish();
+        return;
+      }
+      const chunk = chunks[i++];
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearWatch();
+        next();
+      };
+      watchdog = this.setTimer(done, Math.max(this.minChunkMs, chunk.length * this.msPerChar));
+      try {
+        this.speakUtterance(this.createUtterance(chunk), { onend: done, onerror: done });
+      } catch {
+        done();
+      }
+    };
+    next();
+  }
+
+  cancel() {
+    this.token += 1;
+    try {
+      this.cancelAll?.();
+    } catch {}
+  }
+}
+
 /** Replay controller model: every spoken reply, newest current. */
 export class MessageNavigator {
   constructor() {

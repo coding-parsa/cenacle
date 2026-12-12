@@ -2,7 +2,7 @@
 // snapshot after every change. Nothing here decides what a message means.
 
 import { boardView, comboView, messageView, moveIndex, partitionCards, thinkingOptions, viewModel } from "./render.js";
-import { MessageNavigator, VoiceSession, collectSpeakable, splitForSpeech, stripForSpeech } from "./voice.js";
+import { ChunkSpeaker, MessageNavigator, VoiceSession, collectSpeakable, stripForSpeech } from "./voice.js";
 
 const log = document.getElementById("log");
 const input = document.getElementById("input");
@@ -888,14 +888,63 @@ function setVoiceNotice(text) {
   paintVoiceBar(voiceSession.state, {});
 }
 
-// --- TTS adapter (chunked; Chrome truncates very long utterances) ---
-let ttsToken = 0;
+// --- TTS adapter: ChunkSpeaker (voice.js) over speechSynthesis -------
+// Platforms differ wildly, all probed live 2026-12-12: Android Chrome
+// drops utterances made without a user gesture with NO end/error event;
+// Linux browsers may have zero voices and park the queue in "pending"
+// forever; voices load async everywhere. Defenses: prime inside the
+// toggle click (gesture unlock), wait briefly for voices, fall back to
+// any available voice, and a per-chunk watchdog so speech (and the
+// session loop) ALWAYS terminates.
 function pickVoice() {
   const synth = window.speechSynthesis;
   if (!synth) return null;
-  const tag = voiceLangTag().toLowerCase();
   const voices = synth.getVoices() || [];
-  return voices.find((v) => v.lang && v.lang.toLowerCase() === tag) || voices.find((v) => v.lang && v.lang.toLowerCase().startsWith(tag.slice(0, 2))) || null;
+  if (!voices.length) return null;
+  const tag = voiceLangTag().toLowerCase();
+  return (
+    voices.find((v) => v.lang && v.lang.toLowerCase() === tag) ||
+    voices.find((v) => v.lang && v.lang.toLowerCase().startsWith(tag.slice(0, 2))) ||
+    voices.find((v) => v.default) ||
+    voices[0]
+  );
+}
+const chunkSpeaker = new ChunkSpeaker({
+  createUtterance: (chunk) => {
+    const u = new SpeechSynthesisUtterance(chunk);
+    const v = pickVoice();
+    if (v) {
+      u.voice = v;
+      u.lang = v.lang;
+    } else {
+      u.lang = voiceLangTag();
+    }
+    u.rate = 1.05;
+    return u;
+  },
+  speakUtterance: (u, cbs) => {
+    u.onend = cbs.onend;
+    u.onerror = cbs.onerror;
+    window.speechSynthesis.speak(u);
+  },
+  cancelAll: () => {
+    try {
+      window.speechSynthesis?.cancel();
+    } catch {}
+  },
+});
+let adapterGen = 0;
+let ttsPrimed = false;
+function primeSpeechSynthesis() {
+  if (ttsPrimed) return;
+  ttsPrimed = true;
+  const synth = window.speechSynthesis;
+  if (!synth) return;
+  try {
+    const u = new SpeechSynthesisUtterance(".");
+    u.volume = 0;
+    synth.speak(u);
+  } catch {}
 }
 function speakAdapter(text, onend) {
   const synth = window.speechSynthesis;
@@ -903,58 +952,52 @@ function speakAdapter(text, onend) {
     onend?.();
     return;
   }
-  const token = ++ttsToken;
-  currentCaption = text;
-  lastCaptionText = text;
-  paintVoiceBar(voiceSession.state, lastVoiceInfo);
-  const chunks = splitForSpeech(text);
-  let i = 0;
-  let speechFinished = false;
-  const finish = () => {
-    if (speechFinished) return;
-    speechFinished = true;
-    if (token === ttsToken) {
-      currentCaption = "";
-      paintVoiceBar(voiceSession.state, lastVoiceInfo);
-    }
-    onend?.();
+  const gen = ++adapterGen;
+  const begin = () => {
+    if (gen !== adapterGen) return;
+    currentCaption = text;
+    lastCaptionText = text;
+    paintVoiceBar(voiceSession.state, lastVoiceInfo);
+    chunkSpeaker.speak(text, () => {
+      if (gen === adapterGen) {
+        currentCaption = "";
+        paintVoiceBar(voiceSession.state, lastVoiceInfo);
+      }
+      onend?.();
+    });
   };
-  const nextChunk = () => {
-    if (token !== ttsToken) return;
-    if (i >= chunks.length) {
-      finish();
+  if (synth.getVoices().length > 0) {
+    begin();
+    return;
+  }
+  let settled = false;
+  const onVoices = () => {
+    if (settled) return;
+    settled = true;
+    synth.removeEventListener?.("voiceschanged", onVoices);
+    clearTimeout(waitH);
+    if (gen !== adapterGen) return;
+    if (synth.getVoices().length === 0) {
+      setVoiceNotice(
+        voiceLangNow === "en"
+          ? "This device has no speech voice — replies will show as captions only."
+          : "این دستگاه صدای خواندن ندارد؛ پاسخ‌ها فقط به‌صورت زیرنویس نمایش داده می‌شوند.",
+      );
+      lastCaptionText = text; // captions-only mode: the reply still shows under the orb
+      paintVoiceBar(voiceSession.state, lastVoiceInfo);
+      onend?.();
       return;
     }
-    const u = new SpeechSynthesisUtterance(chunks[i++]);
-    u.lang = voiceLangTag();
-    const v = pickVoice();
-    if (v) u.voice = v;
-    u.rate = 1.05;
-    let finished = false;
-    const done = () => {
-      if (finished) return;
-      finished = true;
-      if (token === ttsToken) nextChunk();
-    };
-    u.onend = done;
-    u.onerror = done;
-    try {
-      synth.speak(u);
-    } catch {
-      done();
-    }
+    begin();
   };
-  // Right after a cancel(), Chrome can swallow the first utterance:
-  // give the speech queue a beat to settle before the first chunk.
-  if (synth.speaking || synth.pending) setTimeout(nextChunk, 60);
-  else nextChunk();
+  const waitH = setTimeout(onVoices, 800);
+  if (synth.addEventListener) synth.addEventListener("voiceschanged", onVoices);
+  else onVoices();
 }
 function stopSpeakAdapter() {
-  ttsToken += 1;
+  adapterGen += 1;
   currentCaption = "";
-  try {
-    window.speechSynthesis?.cancel();
-  } catch {}
+  chunkSpeaker.cancel();
 }
 
 // --- Recognition adapter (continuous; auto-restarts while voice is on) ---
@@ -1109,6 +1152,7 @@ function applyVoice(on) {
     if (!window.speechSynthesis) {
       setVoiceNotice(voiceLangNow === "en" ? "This device has no speech output." : "این دستگاه صدای خواندن ندارد.");
     }
+    primeSpeechSynthesis(); // inside the toggle click: unlocks Android TTS gesture gate
     startRecognitionLoop();
     voiceEndBtn?.focus();
   } else {

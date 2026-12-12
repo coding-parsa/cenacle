@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  ChunkSpeaker,
   MessageNavigator,
   VoiceSession,
   collectSpeakable,
@@ -368,6 +369,83 @@ test("idle hearing is surfaced as a diagnostic preview (mic alive, unmatched)", 
   f.session.hear({ text: "سلام دنیا", final: true });
   assert.equal(f.session.state, "idle");
   assert.equal(f.states.at(-1).interim, "سلام دنیا");
+});
+
+// ---- ChunkSpeaker: chunked speaking that can never hang ----
+
+function fakeSpeaker() {
+  const timers = new Map();
+  let seq = 0;
+  const schedule = (fn, ms) => { const id = ++seq; timers.set(id, { fn, ms }); return id; };
+  const unschedule = (h) => timers.delete(h);
+  const fireTimers = () => { const fns = [...timers.values()].map((t) => t.fn); timers.clear(); fns.forEach((f) => f()); };
+  const spoken = [];
+  const ends = [];
+  let cancelled = 0;
+  const speaker = new ChunkSpeaker({
+    createUtterance: (chunk) => ({ text: chunk }),
+    speakUtterance: (u, cbs) => { spoken.push(u.text); ends.push(cbs); },
+    cancelAll: () => { cancelled += 1; },
+    setTimer: schedule,
+    clearTimer: unschedule,
+    msPerChar: 100,
+    minChunkMs: 1000,
+  });
+  return { speaker, spoken, ends, fireTimers, timers, cancelledCount: () => cancelled };
+}
+
+test("ChunkSpeaker speaks chunks in order and calls onend once at the end", () => {
+  const f = fakeSpeaker();
+  let done = 0;
+  f.speaker.speak("One sentence. Another follows here!", () => { done += 1; });
+  assert.deepEqual(f.spoken, ["One sentence."]);
+  f.ends[0].onend();
+  assert.deepEqual(f.spoken, ["One sentence.", "Another follows here!"]);
+  f.ends[1].onend();
+  assert.equal(done, 1);
+  f.ends[1].onend(); // duplicate end events are ignored
+  assert.equal(done, 1);
+});
+
+test("ChunkSpeaker watchdog advances when the platform drops the utterance silently (Android/Linux TTS)", () => {
+  const f = fakeSpeaker();
+  let done = 0;
+  f.speaker.speak("First chunk here. Second chunk dropped.", () => { done += 1; });
+  assert.equal(f.spoken.length, 1); // first chunk: platform never fires end/error
+  f.fireTimers(); // watchdog fires
+  assert.equal(f.spoken.length, 2); // moved on to the next chunk instead of hanging
+  f.ends[1].onend();
+  assert.equal(done, 1);
+});
+
+test("ChunkSpeaker cancel suppresses the pending onend forever", () => {
+  const f = fakeSpeaker();
+  let done = 0;
+  f.speaker.speak("A long reply that gets interrupted.", () => { done += 1; });
+  f.speaker.cancel();
+  assert.equal(f.cancelledCount(), 1);
+  f.ends[0].onend(); // late platform callback after cancel
+  f.fireTimers();
+  assert.equal(done, 0);
+});
+
+test("ChunkSpeaker: a throwing speakUtterance advances instead of hanging", () => {
+  const timers = new Map();
+  let seq = 0;
+  let calls = 0;
+  let done = 0;
+  const speaker = new ChunkSpeaker({
+    createUtterance: (chunk) => ({ text: chunk }),
+    speakUtterance: () => { calls += 1; throw new Error("synthesis refused"); },
+    cancelAll: () => {},
+    setTimer: (fn, ms) => { const id = ++seq; timers.set(id, fn); return id; },
+    clearTimer: (h) => timers.delete(h),
+    msPerChar: 100,
+    minChunkMs: 1000,
+  });
+  speaker.speak("One. Two.", () => { done += 1; });
+  assert.equal(done, 1); // both chunks refused, still completes synchronously
+  assert.equal(calls, 2);
 });
 
 test("disable from any state stops timers and speech and ignores hearing", () => {

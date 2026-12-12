@@ -27,7 +27,9 @@ test("voice wiring: session, recognition adapter, TTS adapter, persistence, flag
   assert.match(app, /mainSpokenPrimed/);
   assert.match(app, /spokenKeysBot\.clear\(\)/); // per-bot spoken keys don't leak across bot switches
   assert.match(app, /Recognition keeps stopping/); // retry exhaustion is loud, not silent
-  assert.match(app, /synth\.pending/); // TTS settle delay after cancel
+  assert.match(app, /ChunkSpeaker/); // watchdog-guarded chunked TTS (dropped utterances can't hang the loop)
+  assert.match(app, /primeSpeechSynthesis/); // gesture-unlock prime for Android TTS
+  assert.match(app, /voiceschanged/); // wait for async voice loading before speaking
   assert.match(app, /stripForSpeech/);
   assert.match(app, /speakNow|stopSpeakingNow/);
   assert.match(app, /getElementById\("voice-end"\)/);
