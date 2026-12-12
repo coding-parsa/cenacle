@@ -36,6 +36,7 @@ export class CardScheduler {
     this.pending = new Map(); // id -> { promise, settle }
     this.onEvent = onEvent; // audit tap (observability only)
     this.deferReasons = new Map(); // card id -> last defer reason already recorded
+    this.blockingDeps = new Set(); // card ids with a dead-dep persist in flight
   }
 
   #audit(event) {
@@ -177,17 +178,12 @@ export class CardScheduler {
           // Persist the block: a card settled only in the scheduler's
           // promise would sit "queued" on the board forever (the UI and
           // the director would wait on it forever) and never wake anyone.
-          if (card.status === "queued") {
-            this.board
-              .setStatus(id, "blocked", {
-                failReason: `dependency ${deadDep} is ${deadStatus} — cannot start; fix/requeue the dependency or create a replacement card`,
-              })
-              .catch(() => {});
-          }
+          if (card.status === "queued") this.#blockForDeadDep(id, deadDep, deadStatus);
           settledAny = true;
         }
       }
     }
+    this.#persistDeadDeps();
     while (this.canAdmit()) {
       const next = this.board
         .nextRunnable()
@@ -215,6 +211,41 @@ export class CardScheduler {
       })();
     }
     this.#noteDeferrals();
+  }
+
+  /** Persist `blocked` for a card whose dependency can never land. The
+   *  in-flight guard makes pump spam persist exactly once; a failed save
+   *  clears the guard so the next pump retries (self-healing). */
+  #blockForDeadDep(id, deadDep, deadStatus) {
+    if (this.blockingDeps.has(id)) return;
+    this.blockingDeps.add(id);
+    let pending;
+    try {
+      pending = this.board.setStatus(id, "blocked", {
+        failReason: `dependency ${deadDep} is ${deadStatus} — cannot start; fix/requeue the dependency or create a replacement card`,
+      });
+    } catch {
+      this.blockingDeps.delete(id);
+      return;
+    }
+    Promise.resolve(pending)
+      .catch(() => {})
+      .finally(() => this.blockingDeps.delete(id));
+  }
+
+  /** Any queued card with a dead dependency is blocked — enqueued or not.
+   *  Without this sweep a card nobody runs sits "queued" forever. */
+  #persistDeadDeps() {
+    const cards = this.board.listCards();
+    const byId = new Map(cards.map((c) => [c.id, c]));
+    for (const card of cards) {
+      if (card.status !== "queued" || this.running.has(card.id)) continue;
+      const deadDep = (card.deps || []).find((dep) => {
+        const s = byId.get(dep)?.status;
+        return s === undefined || s === "failed" || s === "blocked";
+      });
+      if (deadDep) this.#blockForDeadDep(card.id, deadDep, byId.get(deadDep)?.status || "missing");
+    }
   }
 
   /** Record WHY a desired card is waiting — once per defer episode (the

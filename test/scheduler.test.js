@@ -6,9 +6,9 @@ import path from "node:path";
 import { BoardStore } from "../src/board/board-store.js";
 import { CardScheduler } from "../src/board/scheduler.js";
 
-function tempBoard() {
+function tempBoard(onEvent = null) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sched-"));
-  return new BoardStore({ file: path.join(dir, "board.json") });
+  return new BoardStore({ file: path.join(dir, "board.json"), onEvent });
 }
 
 const card = (over = {}) => ({ title: "T", goal: "G", scope: ["a.txt"], tier: "fast", ...over });
@@ -274,6 +274,65 @@ test("describe reports missing / waiting-deps / blocked / waiting-scope honestly
   assert.equal(scheduler.describe(x.id).state, "running");
   assert.equal(scheduler.describe(y.id).state, "waiting-scope");
   await px;
+  // The pump sweep has by now persisted a as blocked (dead dep) — terminal:
+  assert.deepEqual(scheduler.describe(a.id), { state: "terminal", status: "blocked" });
+  // Corrupt/hand-edited board only (last: later creates would trip on load):
+  const z = await board.createCard(card({ title: "Z", scope: ["z.txt"] }));
+  await board.updateCard(z.id, { deps: ["t999"] });
+  const vanished = scheduler.describe(z.id);
+  assert.equal(vanished.state, "blocked");
+  assert.match(vanished.reason, /dependency t999 is missing/);
+});
+
+test("attack: pump persists blocked for a dead-dep card nobody enqueued (no zombie queued)", async () => {
+  const events = [];
+  const board = tempBoard((e) => events.push(e));
+  const dep = await board.createCard(card({ title: "Dep", scope: ["d.txt"] }));
+  await board.setStatus(dep.id, "blocked", { failReason: "dirty base" });
+  const a = await board.createCard(card({ title: "A", scope: ["a.txt"], deps: [dep.id] }));
+  const scheduler = new CardScheduler({ board, runner: fakeRunner(board) });
+  // never enqueue(a): a director that creates the card but forgets/mis-runs it
+  for (let i = 0; i < 30; i++) scheduler.pump();
+  for (let i = 0; i < 100 && board.getCard(a.id).status !== "blocked"; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(board.getCard(a.id).status, "blocked");
+  const persists = events.filter((e) => e.type === "card_status" && e.cardId === a.id && e.to === "blocked");
+  assert.equal(persists.length, 1, `pump spam must persist exactly once, got ${persists.length}`);
+});
+
+test("attack: a transiently failing blocked-persist is retried on the next pump", async () => {
+  const board = tempBoard();
+  const dep = await board.createCard(card({ title: "Dep", scope: ["d.txt"] }));
+  await board.setStatus(dep.id, "blocked", { failReason: "dirty base" });
+  const a = await board.createCard(card({ title: "A", scope: ["a.txt"], deps: [dep.id] }));
+  const original = board.setStatus.bind(board);
+  let failures = 1;
+  board.setStatus = async (id, status, fields) => {
+    if (status === "blocked" && failures > 0) {
+      failures -= 1;
+      throw new Error("transient save failure");
+    }
+    return original(id, status, fields);
+  };
+  const scheduler = new CardScheduler({ board, runner: fakeRunner(board) });
+  scheduler.pump();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(board.getCard(a.id).status, "queued"); // first attempt really failed
+  scheduler.pump();
+  for (let i = 0; i < 100 && board.getCard(a.id).status !== "blocked"; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(board.getCard(a.id).status, "blocked"); // self-healed on retry
+});
+
+test("attack: describe reports waiting-memory under memory pressure", async () => {
+  const board = tempBoard();
+  const a = await board.createCard(card({ title: "A", scope: ["a.txt"] }));
+  const b = await board.createCard(card({ title: "B", scope: ["b.txt"] }));
+  const scheduler = new CardScheduler({ board, runner: fakeRunner(board, { delayMs: 40 }), perWorkerBytes: 100, availableBytes: () => 0 });
+  const pa = scheduler.enqueue(a.id);
+  for (let i = 0; i < 100 && scheduler.describe(a.id).state !== "running"; i++) await new Promise((r) => setTimeout(r, 5));
+  const d = scheduler.describe(b.id);
+  assert.equal(d.state, "waiting-memory");
+  assert.match(d.reason, /memory/);
+  await pa;
 });
 
 test("overlapping scopes are serialized by nextRunnable", async () => {

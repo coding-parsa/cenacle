@@ -27,7 +27,11 @@ magic number. Reach the highest parallelism the workload allows.
   dead-dep settle is now also persisted as `blocked` on the board naming
   the dependency (2026-12-12 prod incident: t8/t9 sat `queued` forever
   while the run tools claimed "started", sending the director into a
-  polling loop). Run endpoints therefore report the real disposition
+  polling loop). Every pump also sweeps ALL queued cards (enqueued or
+  not) for dead deps and persists the block — exactly once under pump
+  spam (in-flight guard), retrying on the next pump after a failed save
+  (attack pass: never-enqueued zombie + transient-failure self-heal).
+  Run endpoints therefore report the real disposition
   (`scheduler.describe`: running / waiting-deps|scope|memory / blocked →
   refused 409), never a bare "started" for a card that cannot start; cards
   stranded in `review` by a kill between the review→merged transitions

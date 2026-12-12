@@ -129,6 +129,16 @@ test("run_card reports a waiting card as queued (never a bare 'started') and for
   assert.match(text, /Do NOT poll/);
 });
 
+test("run_card words a terminal disposition as already finished, not started", async () => {
+  const { tools } = setup(async (url) => {
+    if (String(url).endsWith("/run")) return jsonResponse(202, { started: "t3", state: "terminal", status: "merged" });
+    throw new Error("must not poll");
+  });
+  const text = textOf(await tools.get("board_run_card").execute("c1", { id: "t3" }));
+  assert.match(text, /already merged/);
+  assert.doesNotMatch(text, /started t3 — running/);
+});
+
 test("run_card returns started immediately and never polls", async () => {
   let polls = 0;
   const { tools } = setup(async (url) => {

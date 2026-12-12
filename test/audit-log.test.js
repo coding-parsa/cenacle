@@ -144,6 +144,16 @@ test("attack: since accepts an ISO date string as well as epoch ms", async () =>
   assert.deepEqual(all.map((e) => e.type), ["before"]);
 });
 
+test("attack: maxFiles=1 rotation discards the old generation and stays readable", async () => {
+  const dir = tempDir();
+  const log = new AuditLog({ dir, maxBytes: 450, maxFiles: 1 });
+  for (let i = 0; i < 6; i++) await log.record({ actor: "x", type: "tick", n: i, pad: "p".repeat(50) });
+  const files = fs.readdirSync(dir).filter((f) => f.startsWith("audit"));
+  assert.deepEqual(files, ["audit.jsonl"]);
+  const { events } = await log.read({ limit: 3 });
+  assert.deepEqual(events.map((e) => e.n), [5, 4, 3]);
+});
+
 test("read on a never-written log returns empty instead of throwing", async () => {
   const log = new AuditLog({ dir: path.join(tempDir(), "missing") });
   assert.deepEqual(await log.read({ limit: 5 }), { events: [], scannedTruncated: false });

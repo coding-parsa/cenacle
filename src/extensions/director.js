@@ -82,6 +82,7 @@ export default function directorTools(pi) {
     if (state === "waiting-deps") return `${id} queued${why}; will auto-start when its dependencies merge`;
     if (state === "waiting-scope") return `${id} queued${why}; will auto-start when the scope frees`;
     if (state === "waiting-memory") return `${id} queued${why}; will auto-start when memory allows`;
+    if (state === "terminal") return `${id} already ${body?.status || "finished"} — nothing to start`;
     return `${id}: ${state}${why}`;
   };
   const RUN_FOOTER =
