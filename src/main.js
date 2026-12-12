@@ -186,6 +186,11 @@ const bots = new BotService({
   store: botStore,
   allowedRoots: botRoots,
   sessionRoot: path.join(dataDir, "bot-sessions"),
+  general: {
+    name: "general",
+    path: engine.opts.cwd,
+    identity: "Director of directors — the main chat. Delegates to specialist bots and aggregates their results.",
+  },
   engineFactory: (opts) =>
     new PiEngine({
       name: opts.name,

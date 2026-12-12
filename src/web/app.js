@@ -619,14 +619,37 @@ async function loadBots() {
     // rebuild only when the bot set changed — rebuilding every poll would
     // slam the dropdown shut under the user's finger
     const previous = filterSelect.value;
-    filterSelect.replaceChildren(new Option("all bots", ""), new Option("main repo", "__main"));
+    filterSelect.replaceChildren(new Option("all bots", ""), new Option("general (main repo)", "__main"));
     for (const bot of (data && data.bots) || []) {
       filterSelect.append(new Option(bot.name, bot.id));
     }
     filterSelect.value = [...filterSelect.options].some((o) => o.value === previous) ? previous : "";
     filterSelect.dataset.signature = signature;
   }
+  // The general bot heads the list: it is the main chat itself (director of
+  // directors), so clicking it just returns there — no bot-chat panel.
+  const general = data && data.general;
+  if (general) {
+    const row = el("li", `session-row general-bot${currentBotId ? "" : " active"}`);
+    row.title = general.path;
+    row.append(
+      el("span", "card-title", general.name),
+      el("span", null, ` — ${general.path}`),
+      el("span", "chip chip-general", "main chat"),
+    );
+    if (general.identity) row.append(el("div", "card-scope", general.identity));
+    row.addEventListener("click", () => {
+      currentBotId = null;
+      document.getElementById("bot-chat").hidden = true;
+      log.scrollTop = log.scrollHeight;
+      input.focus();
+      loadBots(); // refresh the active highlight
+    });
+    list.append(row);
+  }
+  let specialists = 0;
   for (const bot of (data && data.bots) || []) {
+    specialists += 1;
     const row = el("li", `session-row${bot.id === currentBotId ? " active" : ""}`);
     row.title = bot.path;
     row.append(el("span", "card-title", bot.name), el("span", null, ` — ${bot.path}`));
@@ -640,7 +663,7 @@ async function loadBots() {
     });
     list.append(row);
   }
-  if (!list.children.length) list.append(el("li", "card-empty", "no bots yet — ask the director to add one"));
+  if (!specialists) list.append(el("li", "card-empty", "no specialist bots yet — ask the director to add one"));
 }
 
 async function loadSessions() {

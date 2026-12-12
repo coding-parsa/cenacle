@@ -201,7 +201,10 @@ export function createHttpServer({
     }
     if (pathname === "/api/bots") {
       if (!bots) return sendJson(res, 404, { error: "bots unavailable" });
-      if (req.method === "GET") return sendJson(res, 200, { bots: bots.listBots() });
+      if (req.method === "GET") {
+        const general = typeof bots.listGeneral === "function" ? bots.listGeneral() : null;
+        return sendJson(res, 200, general ? { bots: bots.listBots(), general } : { bots: bots.listBots() });
+      }
       if (req.method !== "POST") return methodNotAllowed(res, "GET, POST");
       let body;
       try {

@@ -170,12 +170,12 @@ export default function directorTools(pi) {
     async execute() {
       const { status, body } = await call("/api/bots");
       if (status !== 200) return result(`bots unavailable (HTTP ${status}): ${body.error || ""}`);
-      const bots = body.bots || [];
-      return result(
-        bots.length
-          ? bots.map((b) => `${b.id} ${b.name} @ ${b.path}${b.identity ? ` — ${b.identity}` : ""}`).join("\n")
-          : "No bots yet. Add one with bot_add.",
-      );
+      const format = (b) => `${b.id} ${b.name} @ ${b.path}${b.identity ? ` — ${b.identity}` : ""}`;
+      const lines = [
+        ...(body.general ? [format(body.general)] : []),
+        ...(body.bots || []).map(format),
+      ];
+      return result(lines.length ? lines.join("\n") : "No bots yet. Add one with bot_add.");
     },
   });
 

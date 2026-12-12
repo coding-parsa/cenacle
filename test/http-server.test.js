@@ -336,6 +336,23 @@ test("bots endpoints create, list and message (POST must not 405)", async () => 
   await server.stop();
 });
 
+test("bots endpoint includes the general bot only when the service offers one", async () => {
+  const fakeBots = {
+    listBots: () => [{ id: "b1", name: "alpha", path: "/tmp/alpha" }],
+    listGeneral: () => ({ id: "__general", name: "general", path: "/opt/harness", general: true }),
+  };
+  const { server, url } = await makeServer(fakeService(), { bots: fakeBots });
+  const body = await (await fetch(`${url}/api/bots`)).json();
+  assert.equal(body.bots.length, 1);
+  assert.equal(body.general.name, "general");
+  assert.equal(body.general.path, "/opt/harness");
+  await server.stop();
+
+  const bare = await makeServer(fakeService(), { bots: { listBots: () => [] } });
+  assert.equal((await (await fetch(`${bare.url}/api/bots`)).json()).general, undefined);
+  await bare.server.stop();
+});
+
 test("new-session clears the board unless a card is running", async () => {
   const service = fakeService();
   let news = 0;

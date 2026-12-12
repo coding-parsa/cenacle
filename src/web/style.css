@@ -289,6 +289,8 @@ button:hover { border-color: var(--accent); }
 .session-row { padding: 4px 8px; border-radius: 6px; cursor: pointer; color: var(--dim); }
 .session-row:hover { background: var(--panel); color: var(--text); }
 .session-row.active { color: var(--accent); background: var(--panel); }
+.general-bot { border: 1px solid var(--line); margin-bottom: 6px; color: var(--text); }
+.chip-general { color: var(--accent); border-color: var(--accent); }
 
 .queue {
   border-top: 1px solid var(--line);

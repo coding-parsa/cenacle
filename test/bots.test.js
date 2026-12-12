@@ -54,6 +54,39 @@ function makeService(root) {
   return { store, service, engines };
 }
 
+test("the general bot is listed synthetically, never stored, and cannot be duplicated or messaged as a specialist", async () => {
+  const root = tempRoot();
+  const generalPath = path.join(root, "harness-home");
+  const store = new BotStore({ file: path.join(root, "bots.json") });
+  const service = new BotService({
+    store,
+    allowedRoots: [root],
+    sessionRoot: path.join(root, "sessions"),
+    general: { name: "general", path: generalPath, identity: "Director of directors." },
+    engineFactory: (opts) => new FakeEngine(opts),
+  });
+  assert.equal(new BotService({
+    store, allowedRoots: [root], sessionRoot: path.join(root, "sessions"), engineFactory: (o) => new FakeEngine(o),
+  }).listGeneral(), null); // absent unless the composition root offers one
+
+  const general = service.listGeneral();
+  assert.equal(general.id, "__general");
+  assert.equal(general.name, "general");
+  assert.equal(general.path, generalPath);
+  assert.equal(general.general, true);
+  assert.deepEqual(service.listBots(), []); // the store itself stays specialist-only
+
+  await assert.rejects(() => service.addBot({ name: "dupe", path: generalPath }), /general/);
+  await assert.rejects(() => service.send("__general", "hi"), /main chat/);
+  assert.throws(() => service.transcript("__general"), /main chat/);
+  await assert.rejects(() => service.headSha("__general"), /main chat/);
+
+  const alpha = await service.addBot({ name: "alpha", path: path.join(root, "alpha") });
+  assert.equal(service.listBots().length, 1);
+  assert.equal(service.listBots()[0].id, alpha.id);
+  assert.equal(service.listGeneral().id, "__general"); // still there alongside specialists
+});
+
 test("adding a bot to a fresh path inits git, commits a HEAD, and keeps identity", async () => {
   const root = tempRoot();
   const { service, engines } = makeService(root);

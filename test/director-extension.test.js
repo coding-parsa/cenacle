@@ -49,6 +49,28 @@ test("create_card posts to the board API and returns the card id", async () => {
   assert.match(textOf(result), /t7/);
 });
 
+test("bot_list leads with the general bot, then specialists; general alone is not 'no bots'", async () => {
+  const withBoth = setup(async () =>
+    jsonResponse(200, {
+      bots: [{ id: "b1", name: "alpha", path: "/tmp/alpha", identity: "keeper" }],
+      general: { id: "__general", name: "general", path: "/opt/harness", identity: "director of directors" },
+    }),
+  );
+  const both = textOf(await withBoth.tools.get("bot_list").execute("c1", {}));
+  assert.match(both, /__general general @ \/opt\/harness/);
+  assert.ok(both.indexOf("__general") < both.indexOf("alpha"), "general must come first");
+
+  const generalOnly = setup(async () =>
+    jsonResponse(200, { bots: [], general: { id: "__general", name: "general", path: "/opt/harness" } }),
+  );
+  const only = textOf(await generalOnly.tools.get("bot_list").execute("c1", {}));
+  assert.match(only, /__general general/);
+  assert.doesNotMatch(only, /No bots yet/);
+
+  const none = setup(async () => jsonResponse(200, { bots: [] }));
+  assert.match(textOf(await none.tools.get("bot_list").execute("c1", {})), /No bots yet/);
+});
+
 test("run_card returns started immediately and never polls", async () => {
   let polls = 0;
   const { tools } = setup(async (url) => {

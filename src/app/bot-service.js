@@ -13,6 +13,8 @@ import { ChatSession } from "../core/chat.js";
 
 const execFileP = promisify(execFile);
 
+export const GENERAL_BOT_ID = "__general";
+
 async function git(cwd, args) {
   const { stdout } = await execFileP("git", args, { cwd, encoding: "utf8" });
   return stdout.trim();
@@ -76,7 +78,7 @@ export class BotService {
    * @param {{store: import("../bots/bot-store.js").BotStore, allowedRoots: string[],
    *   sessionRoot: string, engineFactory: (opts: object) => object, timeoutMs?: number}} opts
    */
-  constructor({ store, allowedRoots, sessionRoot, engineFactory, timeoutMs = 10 * 60_000 }) {
+  constructor({ store, allowedRoots, sessionRoot, engineFactory, timeoutMs = 10 * 60_000, general = null }) {
     this.store = store;
     this.allowedRoots = allowedRoots.map((r) => path.resolve(r));
     this.sessionRoot = sessionRoot;
@@ -85,9 +87,34 @@ export class BotService {
     this.engines = new Map();
     this.sendChains = new Map();
     this.transcripts = new Map();
+    // The general bot (director of directors) is the main chat session, not a
+    // stored specialist: it is offered for listings only, never messaged,
+    // duplicated, or given cards as if it were a bot in the store.
+    this.general = general
+      ? {
+          id: GENERAL_BOT_ID,
+          name: String(general.name || "general"),
+          path: path.resolve(String(general.path || "")),
+          identity: String(general.identity || ""),
+          general: true,
+        }
+      : null;
+  }
+
+  listGeneral() {
+    return this.general ? { ...this.general } : null;
+  }
+
+  assertNotGeneral(idOrName) {
+    if (this.general && String(idOrName) === GENERAL_BOT_ID) {
+      throw new BotError(
+        "the general bot is the main chat itself (director of directors) — talk to it there, not via bot_send",
+      );
+    }
   }
 
   transcript(idOrName) {
+    this.assertNotGeneral(idOrName);
     const bot = this.store.getBot(idOrName);
     let session = this.transcripts.get(bot.id);
     if (!session) {
@@ -128,6 +155,12 @@ export class BotService {
     if (harnessData.some((p) => resolved === p || p.startsWith(`${resolved}/`))) {
       throw new BotError(`bot path is an ancestor of harness data (roots and data dirs cannot be claimed): ${resolved}`);
     }
+    if (this.general && resolved === this.general.path) {
+      throw new BotError(`that folder is the general bot (director of directors) — it already directs it: ${resolved}`);
+    }
+    if (this.general && String(name || "") === this.general.name) {
+      throw new BotError(`a bot named "${this.general.name}" already exists — it is the general bot (director of directors)`);
+    }
     if (fs.existsSync(resolved) && !fs.statSync(resolved).isDirectory()) {
       throw new BotError(`bot path is not a directory: ${resolved}`);
     }
@@ -153,6 +186,7 @@ export class BotService {
 
   /** HEAD sha of the bot's repo, or null when it has no commit yet. */
   async headSha(idOrName) {
+    this.assertNotGeneral(idOrName);
     const bot = this.store.getBot(idOrName);
     try {
       return await git(bot.path, ["rev-parse", "HEAD"]);
@@ -183,6 +217,7 @@ export class BotService {
   }
 
   async send(idOrName, message) {
+    this.assertNotGeneral(idOrName);
     const bot = this.store.getBot(idOrName);
     if (!fs.existsSync(bot.path)) {
       throw new BotError(`bot folder is missing: ${bot.path}`);
