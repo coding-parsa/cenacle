@@ -106,6 +106,7 @@ export function createHttpServer({
   getBaseSha = async () => null,
   audit = null,
   scheduler = null,
+  voiceMode = null,
 }) {
   const clients = new Set();
 
@@ -181,8 +182,10 @@ export function createHttpServer({
       }
       const message = typeof body.message === "string" ? body.message.trim() : "";
       if (!message) return sendJson(res, 400, { error: "message is required" });
+      const source = body.source === undefined ? "user" : body.source;
+      if (source !== "user" && source !== "voice") return sendJson(res, 400, { error: "source must be user or voice" });
       try {
-        const result = await service.prompt(message);
+        const result = await service.prompt(message, { source });
         return sendJson(res, 200, { ok: true, disposition: result.disposition });
       } catch (err) {
         return sendJson(res, err instanceof PromptRejected ? 409 : 500, { error: err.message });
@@ -391,8 +394,10 @@ export function createHttpServer({
       }
       const message = typeof body.message === "string" ? body.message.trim() : "";
       if (!message) return sendJson(res, 400, { error: "message is required" });
+      const source = body.source === undefined ? "user" : body.source;
+      if (source !== "user" && source !== "voice") return sendJson(res, 400, { error: "source must be user or voice" });
       try {
-        const reply = await bots.send(decodeURIComponent(botSendMatch[1]), message);
+        const reply = await bots.send(decodeURIComponent(botSendMatch[1]), message, { source });
         return sendJson(res, 200, { ok: true, reply });
       } catch (err) {
         return sendJson(res, 400, { error: err.message });
@@ -460,6 +465,28 @@ export function createHttpServer({
       } catch (err) {
         return sendJson(res, 500, { error: err.message });
       }
+    }
+    // Voice mode flag: the browser flips it, the director extension reads
+    // the same file per turn. Read is tolerant (defaults), write is strict.
+    if (pathname === "/api/voice-mode") {
+      if (req.method === "GET") {
+        return sendJson(res, 200, voiceMode ? voiceMode.get() : { on: false, lang: "fa" });
+      }
+      if (req.method === "POST") {
+        if (!voiceMode) return sendJson(res, 404, { error: "voice mode unavailable" });
+        let body;
+        try {
+          body = await readJson(req, bodyLimit);
+        } catch (err) {
+          return sendJson(res, err.status || 400, { error: err.message });
+        }
+        try {
+          return sendJson(res, 200, voiceMode.set(body));
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message });
+        }
+      }
+      return methodNotAllowed(res, "GET, POST");
     }
     if (pathname === "/api/board") {
       if (req.method !== "GET") return methodNotAllowed(res, "GET");

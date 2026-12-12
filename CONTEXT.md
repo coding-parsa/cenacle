@@ -38,6 +38,13 @@ directors. The user never needs to know git exists.
   off), and the director/bot reporting contract is: speak to the user
   only for a decision, a blocker, or finished work — briefly, never
   narrating tool traffic or pasting reports (2026-12-12).
+- Voice mode runs entirely on the user's device (browser
+  SpeechRecognition/speechSynthesis — chosen over local Whisper because
+  Persian accuracy at feasible local sizes is far worse: browser fa-IR
+  ~15–18% WER vs small-Whisper 83–88% on spontaneous Persian). Wake-word
+  loop («هی سناکل» → dictate → «تمام سناکل» → readback → «تأیید سناکل» →
+  send), replies read aloud, bot aware via the shared flag file +
+  `before_agent_start` hook (2026-12-12).
 - Run tools tell the truth about dispositions: a card that can never
   start (dead dependency) settles AND persists `blocked` naming the dep,
   and `board_run_*` report running vs queued-waiting (deps/scope/memory)

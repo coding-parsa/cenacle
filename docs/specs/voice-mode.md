@@ -1,0 +1,87 @@
+# Voice mode: hands-free voice chat on the user's device
+
+Owner call (2026-12-12): the user drives the harness by voice from their
+own device (e.g. while driving) — never server-side STT/TTS. Mic stays
+open behind a wake word; the bot's every user-facing reply is read aloud;
+the bot itself knows it is in voice mode and answers accordingly short.
+
+Decisions (owner, 2026-12-12):
+- STT/TTS engine: whichever is *better for Persian*. Evidence: Google
+  fa-IR (what Chrome's SpeechRecognition uses) measures ~15–18% WER;
+  local Whisper small/medium on spontaneous Persian measured 83–88% WER
+  (large fine-tuned ~14% clean-read but multi-GB + heavy CPU). So:
+  browser Web Speech API (`SpeechRecognition` + `speechSynthesis`),
+  zero install, works Chrome/Edge/Safari; Firefox has TTS but no
+  recognition (degrades to read-aloud-only with a clear notice). The
+  controller takes injected adapters, so a local engine can replace the
+  browser one later without touching the state machine.
+- Confirmation is mandatory: hear → read back → user confirms by keyword
+  → send. No auto-send.
+- Read-aloud scope: only NEW finished user-facing replies (+ important
+  error notices), never history/tool traffic. Repeat/prev/next replays.
+- Active in both views (general + any bot tab), scoped to the current
+  view's conversation.
+
+## Пhrases (matched in both languages regardless of UI language)
+
+Normalization first (lowercase, Arabic ي/ك/ة→ی/ک/ه, ZWNJ/diacritics/
+punctuation removed), then substring match; the matched phrase is
+stripped from the draft.
+
+| Command | English | فارسی |
+|---|---|---|
+| start | `hey cenacle` | `هی سناکل` (also سیناکل/کناکل) |
+| end | `end cenacle` | `تمام سناکل` (also سناکل تمام…) |
+| confirm | `ok cenacle`, `send cenacle` | `تأیید سناکل`, `ارسال سناکل` |
+| cancel | `cancel cenacle` | `لغو سناکل`, `کنسل سناکل` |
+
+## State machine (client-side, `src/web/voice.js` VoiceSession)
+
+`off → idle` (wake listening) `→ recording` (draft accumulates finals;
+silence ≥6s also ends it) `→ readback` (TTS speaks the draft) `→ confirm`
+(10s window: confirm→send, start→re-record, cancel→discard, end→re-read,
+timeout→discard but keep the draft on screen for one-tap send).
+While the bot's reply is being spoken (`speaking`), the start phrase is
+a barge-in: stop TTS, start recording. In `idle` the start phrase may
+carry the first words ("hey cenacle do X") — they become the draft head.
+The loop returns to `idle` after every spoken reply (hands-free cycle).
+
+## Bot awareness
+
+`POST /api/voice-mode {on, lang}` persists `<data>/voice-mode.json`;
+main and bot engines get `CENACLE_VOICE_FILE`. The director extension's
+`before_agent_start` hook appends a voice paragraph per turn when on:
+reply in the spoken language, 1–2 short plain sentences, no markdown/
+lists/tables/code/emoji. Workers/red-team/merger never load that
+extension and are unaffected. Voice sends carry `source:"voice"`
+through `/api/prompt` and bot send (audit distinguishes them).
+
+## UI
+
+Header `voice` toggle (default off, persisted). The voice bar (only when
+on): state line, live interim transcript, language select (فارسی/
+English), controller `prev / repeat / next / stop`, draft preview with
+send/discard buttons. Spoken text is markdown-stripped (code dropped),
+capped (~1500 chars, "continued on screen"), and chunked for Chrome's
+long-utterance cutoff. Recognition auto-restarts while on (Chrome ends
+sessions); mic-permission denial stops the loop loudly in the bar.
+
+## Acceptance checks
+
+- [ ] Pure logic (`test/voice.test.js`): normalization/command detection
+      across en+fa variants; phrase stripping; speech-text cleanup;
+      speakable-message picking; navigator prev/next/repeat; full state
+      machine walks (wake→record→readback→confirm→send, cancel, timeout,
+      silence-end, barge-in, re-record) with fake adapters/timers.
+- [ ] HTTP: `/api/voice-mode` GET/POST validation (400s), flag file;
+      prompt/bot-send accept `source:"voice"` (invalid→400) and audit
+      records it.
+- [ ] Extension: `before_agent_start` appends the voice paragraph only
+      when the flag file is on (fa/en), never otherwise.
+- [ ] UI wiring strings: toggle/bar/controller/lang persisted under
+      `cenacle:voice`; recognition/TTS adapters degrade with notices
+      when APIs are missing (Firefox path).
+- [ ] Deploy + live: endpoints answer on prod; owner manual check on
+      their Chrome device (mic permission → "hey cenacle" → dictate →
+      readback → "تأیید سناکل" → bot replies aloud) — sandbox has no
+      microphone/TTS voices, so this step is the owner's.

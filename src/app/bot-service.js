@@ -491,7 +491,7 @@ export class BotService {
     return selection;
   }
 
-  async send(idOrName, message) {
+  async send(idOrName, message, { source = "user" } = {}) {
     this.assertNotGeneral(idOrName);
     const bot = this.store.getBot(idOrName);
     if (!fs.existsSync(bot.path)) {
@@ -499,10 +499,10 @@ export class BotService {
     }
     // One in-flight exchange per bot: settled events are broadcast, so two
     // concurrent sends would resolve each other with the wrong reply.
-    return this.serialized(bot, () => this.exchange(bot, message));
+    return this.serialized(bot, () => this.exchange(bot, message, source));
   }
 
-  async exchange(bot, message) {
+  async exchange(bot, message, source = "user") {
     const engine = this.engineFor(bot);
     let lastText = "";
     let settle;
@@ -526,13 +526,14 @@ export class BotService {
         type: "bot_message_sent",
         botId: bot.id,
         botName: bot.name,
+        source,
         chars: String(message).length,
         preview: String(message).slice(0, 200),
         replyChars: lastText.length,
       });
       return lastText.slice(0, 8000);
     } catch (err) {
-      this.#audit({ actor: "bot", type: "bot_message_failed", botId: bot.id, botName: bot.name, chars: String(message).length, error: err.message });
+      this.#audit({ actor: "bot", type: "bot_message_failed", botId: bot.id, botName: bot.name, source, chars: String(message).length, error: err.message });
       throw err;
     } finally {
       off();

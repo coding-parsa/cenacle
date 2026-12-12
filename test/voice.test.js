@@ -1,0 +1,236 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  MessageNavigator,
+  VoiceSession,
+  collectSpeakable,
+  detectCommand,
+  normalizeSpeech,
+  splitCommand,
+  splitForSpeech,
+  stripCommands,
+  stripForSpeech,
+} from "../src/web/voice.js";
+
+test("normalizeSpeech unifies Arabic/Persian spellings and punctuation", () => {
+  assert.equal(normalizeSpeech("هی سناکل!"), "هی سناکل");
+  assert.equal(normalizeSpeech("هي كناكل"), "هی کناکل");
+  assert.equal(normalizeSpeech("  Hey   CENACLE… "), "hey cenacle");
+  assert.equal(normalizeSpeech("سلام‌به‌همه"), "سلامبههمه"); // ZWNJ removed
+});
+
+test("detectCommand finds en/fa wake phrases anywhere, earliest wins", () => {
+  assert.equal(detectCommand("hey cenacle do it").command, "start");
+  assert.equal(detectCommand("هی سناکل تست را ببین").command, "start");
+  assert.equal(detectCommand("هي كناكل").command, "start"); // Arabic-script input
+  assert.equal(detectCommand("حالا تمام سناکل").command, "end");
+  assert.equal(detectCommand("please end cenacle now").command, "end");
+  assert.equal(detectCommand("تأیید سناکل").command, "confirm");
+  assert.equal(detectCommand("ok cenacle").command, "confirm");
+  assert.equal(detectCommand("لغو سناکل").command, "cancel");
+  assert.equal(detectCommand("just some ordinary dictation"), null);
+  assert.equal(detectCommand("hey cenacle then end cenacle").command, "start");
+  assert.equal(detectCommand(""), null);
+});
+
+test("splitCommand/stripCommands remove the phrase from the original text", () => {
+  const split = splitCommand("حالا تمام سناکل", "end");
+  assert.equal(split.before.trim(), "حالا");
+  assert.equal(split.after.trim(), "");
+  assert.equal(stripCommands("hey cenacle fix it end cenacle"), "fix it");
+  assert.equal(stripCommands("هی سناکل تست"), "تست");
+});
+
+test("stripForSpeech drops code/markdown and caps length", () => {
+  const md = "# Title\n\n- **bold** item with [link](http://x)\n\n```js\nsecretCode()\n```\n\n`inline` done";
+  const spoken = stripForSpeech(md);
+  assert.match(spoken, /Title/);
+  assert.match(spoken, /bold item with link/);
+  assert.doesNotMatch(spoken, /secretCode/);
+  assert.match(spoken, /inline done/);
+  const long = stripForSpeech("word ".repeat(500), { maxChars: 100, continued: "…continued on screen" });
+  assert.ok(long.length <= 130);
+  assert.match(long, /continued on screen$/);
+});
+
+test("splitForSpeech chunks long text into bounded pieces", () => {
+  const chunks = splitForSpeech("One sentence here. Another one follows! " + "word ".repeat(120));
+  assert.ok(chunks.length > 1);
+  for (const c of chunks) assert.ok(c.length <= 220, `chunk too long: ${c.length}`);
+  assert.match(chunks.join(" "), /One sentence here/);
+});
+
+test("collectSpeakable picks new assistant text + error notices only, once", () => {
+  const messages = [
+    { id: "m1", role: "user", blocks: [{ kind: "text", text: "hi" }] },
+    { id: "m2", role: "assistant", blocks: [
+      { kind: "thinking", text: "secret thought" },
+      { kind: "text", text: "hello user" },
+      { kind: "tool", name: "bash", output: "noise" },
+    ] },
+    { id: "m3", role: "system", blocks: [{ kind: "notice", level: "error", text: "engine died" }, { kind: "notice", level: "info", text: "fyi" }] },
+  ];
+  const spoken = new Set();
+  const first = collectSpeakable(messages, spoken);
+  assert.deepEqual(first.map((i) => i.text), ["hello user", "engine died"]);
+  assert.deepEqual(collectSpeakable(messages, spoken), []); // deduped
+});
+
+test("MessageNavigator prev/next/repeat clamp at the ends", () => {
+  const nav = new MessageNavigator();
+  assert.equal(nav.current(), null);
+  nav.push("one");
+  nav.push("two");
+  nav.push("three");
+  assert.equal(nav.current(), "three");
+  assert.equal(nav.prev(), "two");
+  assert.equal(nav.prev(), "one");
+  assert.equal(nav.prev(), "one"); // clamped
+  assert.equal(nav.next(), "two");
+  assert.equal(nav.repeat(), "two");
+});
+
+// ---- VoiceSession state machine with fake adapters ----
+
+function fakeSession(over = {}) {
+  const timers = new Map();
+  let seq = 0;
+  const schedule = (fn, ms) => { const id = ++seq; timers.set(id, { fn, ms }); return id; };
+  const unschedule = (h) => timers.delete(h);
+  const fireTimers = () => { const fns = [...timers.values()].map((t) => t.fn); timers.clear(); fns.forEach((f) => f()); };
+  const calls = [];
+  const speak = (text, onend) => { calls.push({ text, onend }); };
+  const endLastSpeech = () => { const c = calls[calls.length - 1]; c?.onend?.(); };
+  const sent = [];
+  const states = [];
+  const session = new VoiceSession({
+    speak,
+    stopSpeak: () => calls.push({ stopped: true }),
+    send: (t) => sent.push(t),
+    onState: (s, info) => states.push({ s, ...info }),
+    schedule,
+    unschedule,
+    silenceMs: 6000,
+    confirmMs: 10000,
+    ...over,
+  });
+  return { session, calls, sent, states, fireTimers, endLastSpeech, timers };
+}
+
+test("full walk: wake → dictate → readback → confirm → sent → idle", () => {
+  const f = fakeSession();
+  f.session.enable("fa");
+  assert.equal(f.session.state, "idle");
+  f.session.hear({ text: "هی سناکل مشکل ورود را درست کن", final: true });
+  assert.equal(f.session.state, "recording");
+  assert.equal(f.session.draft, "مشکل ورود را درست کن");
+  f.session.hear({ text: "end cenacle", final: true });
+  assert.equal(f.session.state, "readback");
+  assert.equal(f.calls.at(-1).text, "مشکل ورود را درست کن");
+  f.endLastSpeech();
+  assert.equal(f.session.state, "confirm");
+  f.session.hear({ text: "تأیید سناکل", final: true });
+  assert.deepEqual(f.sent, ["مشکل ورود را درست کن"]);
+  assert.equal(f.calls.at(-1).text, "ارسال شد.");
+  f.endLastSpeech();
+  assert.equal(f.session.state, "idle");
+});
+
+test("cancel in confirm discards and speaks cancelled, nothing sent", () => {
+  const f = fakeSession();
+  f.session.enable("en");
+  f.session.hear({ text: "hey cenacle draft text", final: true });
+  f.session.hear({ text: "end cenacle", final: true });
+  f.endLastSpeech();
+  assert.equal(f.session.state, "confirm");
+  f.session.hear({ text: "cancel cenacle", final: true });
+  assert.deepEqual(f.sent, []);
+  assert.equal(f.calls.at(-1).text, "Cancelled.");
+  f.endLastSpeech();
+  assert.equal(f.session.state, "idle");
+});
+
+test("confirm timeout keeps the draft for manual send", () => {
+  const f = fakeSession();
+  f.session.enable("fa");
+  f.session.hear({ text: "هی سناکل سلام", final: true });
+  f.session.hear({ text: "تمام سناکل", final: true });
+  f.endLastSpeech();
+  assert.equal(f.session.state, "confirm");
+  f.fireTimers();
+  assert.equal(f.calls.at(-1).text, "ارسال نشد.");
+  f.endLastSpeech();
+  assert.equal(f.session.state, "idle");
+  assert.equal(f.session.lastDraft, "سلام");
+  assert.equal(f.session.sendFromDraft(), true);
+  assert.deepEqual(f.sent, ["سلام"]);
+});
+
+test("silence ends recording like the end phrase", () => {
+  const f = fakeSession();
+  f.session.enable("fa");
+  f.session.hear({ text: "هی سناکل سلام دنیا", final: true });
+  assert.equal(f.session.state, "recording");
+  f.fireTimers();
+  assert.equal(f.session.state, "readback");
+  assert.equal(f.calls.at(-1).text, "سلام دنیا");
+});
+
+test("empty recording speaks the nothing-heard hint and returns to idle", () => {
+  const f = fakeSession();
+  f.session.enable("en");
+  f.session.hear({ text: "hey cenacle", final: true });
+  f.session.hear({ text: "end cenacle", final: true });
+  assert.match(f.calls.at(-1).text, /didn't hear/i);
+  f.endLastSpeech();
+  assert.equal(f.session.state, "idle");
+});
+
+test("barge-in: wake phrase during bot speech stops TTS and records", () => {
+  const f = fakeSession();
+  f.session.enable("fa");
+  assert.equal(f.session.speakReply("پاسخ طولانی بات"), true);
+  assert.equal(f.session.state, "speaking");
+  f.session.hear({ text: "هی سناکل صبر کن", final: true });
+  assert.ok(f.calls.some((c) => c.stopped), "TTS must be stopped");
+  assert.equal(f.session.state, "recording");
+  assert.equal(f.session.draft, "صبر کن");
+});
+
+test("a bot reply arriving mid-recording is queued and spoken after we go idle", () => {
+  const f = fakeSession();
+  f.session.enable("en");
+  f.session.hear({ text: "hey cenacle my question", final: true });
+  f.session.speakReply("the answer");
+  assert.equal(f.session.state, "recording");
+  assert.ok(!f.calls.some((c) => c.text === "the answer"));
+  f.session.hear({ text: "end cenacle", final: true }); // readback of draft
+  f.endLastSpeech(); // -> confirm
+  f.fireTimers(); // timeout -> notSent speech
+  f.endLastSpeech(); // ack done -> idle -> pending reply speaks
+  assert.ok(f.calls.some((c) => c.text === "the answer"));
+});
+
+test("speakNow is refused while recording, works from confirm and returns there", () => {
+  const f = fakeSession();
+  f.session.enable("en");
+  f.session.hear({ text: "hey cenacle q", final: true });
+  assert.equal(f.session.speakNow("repeat this"), false);
+  f.session.hear({ text: "end cenacle", final: true });
+  f.endLastSpeech();
+  assert.equal(f.session.state, "confirm");
+  assert.equal(f.session.speakNow("your draft was q"), true);
+  f.endLastSpeech();
+  assert.equal(f.session.state, "confirm"); // back to confirm after manual speak
+});
+
+test("disable from any state stops timers and speech and ignores hearing", () => {
+  const f = fakeSession();
+  f.session.enable("fa");
+  f.session.hear({ text: "هی سناکل سلام", final: true });
+  f.session.disable();
+  assert.equal(f.session.state, "off");
+  f.session.hear({ text: "hey cenacle again", final: true });
+  assert.equal(f.session.state, "off");
+  assert.deepEqual(f.sent, []);
+});

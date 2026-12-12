@@ -2,6 +2,7 @@
 // snapshot after every change. Nothing here decides what a message means.
 
 import { boardView, comboView, messageView, moveIndex, partitionCards, thinkingOptions, viewModel } from "./render.js";
+import { MessageNavigator, VoiceSession, collectSpeakable, splitForSpeech, stripForSpeech } from "./voice.js";
 
 const log = document.getElementById("log");
 const input = document.getElementById("input");
@@ -166,6 +167,16 @@ function paint(view) {
   }
   if (pinned || nearBottom) log.scrollTop = log.scrollHeight;
   else log.scrollTop = prevTop;
+  // Voice: a finished turn's reply is read aloud exactly once. The first
+  // paint with voice on only primes (marks history as already spoken) —
+  // auto-restored voice must never read the whole transcript aloud.
+  if (voiceEnabled && !mainSpokenPrimed) {
+    collectSpeakable(view.messages, spokenKeysMain);
+    mainSpokenPrimed = true;
+  }
+  const settledNow = prevWorking && !isWorking;
+  prevWorking = isWorking;
+  if (settledNow) maybeSpeakMain(view);
 }
 
 log.addEventListener("scroll", () => {
@@ -182,8 +193,17 @@ source.addEventListener("error", () => {
 let lastSnapshot = null;
 const onState = (event) => {
   lastSnapshot = JSON.parse(event.data);
-  currentSessionFile = lastSnapshot.selection?.sessionFile || currentSessionFile;
+  const sf = lastSnapshot.selection?.sessionFile || null;
+  const sessionChanged = Boolean(sf && prevSessionFile && sf !== prevSessionFile);
+  currentSessionFile = sf || currentSessionFile;
+  prevSessionFile = sf || prevSessionFile;
   paint(viewModel(lastSnapshot));
+  if (sessionChanged) {
+    spokenKeysMain.clear();
+    navMain = new MessageNavigator();
+    mainSpokenPrimed = false;
+    if (voiceEnabled) primeMainSpoken(); // never read a switched session's history aloud
+  }
 };
 
 // Live elapsed timers: repaint once a second while work is running so a
@@ -194,14 +214,14 @@ setInterval(() => {
 source.addEventListener("snapshot", onState);
 source.addEventListener("state", onState);
 
-async function sendMessage(mode, presetText) {
+async function sendMessage(mode, presetText, { source } = {}) {
   const text = (presetText ?? input.value).trim();
   if (!text) return;
   if (presetText === undefined) input.value = "";
   const response = await fetch(mode === "steer" ? "/api/steer" : "/api/prompt", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ message: text }),
+    body: JSON.stringify(source ? { message: text, source } : { message: text }),
   }).catch(() => null);
   if (!response || !response.ok) {
     input.value = text; // the server's own error notice arrives over SSE
@@ -769,6 +789,304 @@ function storedLastBotId() {
     return null;
   }
 }
+// ---- Voice mode (client-side only; the server stores just the flag) ----
+// Browser SpeechRecognition hears the user, speechSynthesis speaks. The
+// state machine lives in voice.js; this block is only adapters + wiring.
+const voiceToggleBtn = document.getElementById("voice-toggle");
+const voiceBar = document.getElementById("voice-bar");
+const voiceStateEl = document.getElementById("voice-state");
+const voiceLiveEl = document.getElementById("voice-live");
+const voiceLangSelect = document.getElementById("voice-lang");
+const voiceDraftRow = document.getElementById("voice-draft-row");
+const voiceDraftEl = document.getElementById("voice-draft");
+const voicePrevBtn = document.getElementById("voice-prev");
+const voiceRepeatBtn = document.getElementById("voice-repeat");
+const voiceNextBtn = document.getElementById("voice-next");
+const VOICE_KEY = "cenacle:voice";
+let voiceEnabled = false;
+let voiceLangNow = "fa";
+let voiceNotice = "";
+let prevWorking = false;
+let mainSpokenPrimed = false;
+let prevSessionFile = null;
+let botSpokenPrimedGen = -1;
+const spokenKeysMain = new Set();
+const spokenKeysBot = new Set();
+let navMain = new MessageNavigator();
+let navBot = new MessageNavigator();
+
+const VOICE_STATE_TEXT = {
+  fa: {
+    idle: "در حال شنیدن… «هی سناکل» بگو",
+    recording: "در حال ضبط… «تمام سناکل» برای پایان",
+    readback: "خواندن متن شما…",
+    confirm: "تأیید؟ «تأیید سناکل»",
+    speaking: "در حال صحبت…",
+    off: "",
+  },
+  en: {
+    idle: "Listening… say “hey cenacle”",
+    recording: "Recording… say “end cenacle” to finish",
+    readback: "Reading your words back…",
+    confirm: "Confirm? say “ok cenacle”",
+    speaking: "Speaking…",
+    off: "",
+  },
+};
+const voiceLangTag = () => (voiceLangNow === "en" ? "en-US" : "fa-IR");
+function activeNav() {
+  return currentBotId ? navBot : navMain;
+}
+function paintVoiceBar(state, info = {}) {
+  if (!voiceBar) return;
+  voiceBar.dataset.state = state;
+  if (voiceStateEl) voiceStateEl.textContent = voiceNotice || VOICE_STATE_TEXT[voiceLangNow][state] || state;
+  if (voiceLiveEl) {
+    const live = info.interim ? (info.draft ? `${info.draft} ${info.interim}` : info.interim) : info.draft || "";
+    voiceLiveEl.textContent = live || "";
+  }
+  const draftText = info.draft || info.lastDraft || "";
+  if (voiceDraftRow) voiceDraftRow.hidden = !draftText || state === "recording" || state === "readback";
+  if (voiceDraftEl) voiceDraftEl.textContent = draftText;
+  const noNav = !activeNav().current();
+  for (const btn of [voicePrevBtn, voiceRepeatBtn, voiceNextBtn]) if (btn) btn.disabled = noNav;
+}
+function setVoiceNotice(text) {
+  voiceNotice = text;
+  paintVoiceBar(voiceSession.state, {});
+}
+
+// --- TTS adapter (chunked; Chrome truncates very long utterances) ---
+let ttsToken = 0;
+function pickVoice() {
+  const synth = window.speechSynthesis;
+  if (!synth) return null;
+  const tag = voiceLangTag().toLowerCase();
+  const voices = synth.getVoices() || [];
+  return voices.find((v) => v.lang && v.lang.toLowerCase() === tag) || voices.find((v) => v.lang && v.lang.toLowerCase().startsWith(tag.slice(0, 2))) || null;
+}
+function speakAdapter(text, onend) {
+  const synth = window.speechSynthesis;
+  if (!synth) {
+    onend?.();
+    return;
+  }
+  const token = ++ttsToken;
+  const chunks = splitForSpeech(text);
+  let i = 0;
+  const nextChunk = () => {
+    if (token !== ttsToken) return;
+    if (i >= chunks.length) {
+      onend?.();
+      return;
+    }
+    const u = new SpeechSynthesisUtterance(chunks[i++]);
+    u.lang = voiceLangTag();
+    const v = pickVoice();
+    if (v) u.voice = v;
+    u.rate = 1.05;
+    let finished = false;
+    const done = () => {
+      if (finished) return;
+      finished = true;
+      if (token === ttsToken) nextChunk();
+    };
+    u.onend = done;
+    u.onerror = done;
+    try {
+      synth.speak(u);
+    } catch {
+      done();
+    }
+  };
+  nextChunk();
+}
+function stopSpeakAdapter() {
+  ttsToken += 1;
+  try {
+    window.speechSynthesis?.cancel();
+  } catch {}
+}
+
+// --- Recognition adapter (continuous; auto-restarts while voice is on) ---
+const SRClass = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+let recognition = null;
+let recognitionWanted = false;
+let recognitionRestart = null;
+let recognitionErrors = 0;
+function ensureRecognition() {
+  if (recognition || !SRClass) return;
+  const rec = new SRClass();
+  rec.continuous = true;
+  rec.interimResults = true;
+  rec.lang = voiceLangTag();
+  rec.onresult = (event) => {
+    recognitionErrors = 0;
+    let interim = "";
+    const finals = [];
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const r = event.results[i];
+      const txt = r && r[0] ? r[0].transcript || "" : "";
+      if (r?.isFinal) finals.push(txt);
+      else interim += txt;
+    }
+    if (interim) voiceSession.hear({ text: interim, final: false });
+    for (const f of finals) voiceSession.hear({ text: f, final: true });
+  };
+  rec.onerror = (event) => {
+    if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+      recognitionWanted = false;
+      setVoiceNotice(voiceLangNow === "en" ? "Microphone permission denied — allow it in the browser, then toggle voice again." : "دسترسی میکروفون رد شد — در مرورگر اجازه بده و دوباره صوت را روشن کن.");
+    } else if (event.error === "audio-capture") {
+      setVoiceNotice(voiceLangNow === "en" ? "No microphone found." : "میکروفونی پیدا نشد.");
+    }
+  };
+  rec.onend = () => {
+    if (recognition === rec) recognition = null;
+    if (recognitionWanted && voiceEnabled) {
+      clearTimeout(recognitionRestart);
+      recognitionRestart = setTimeout(() => {
+        recognitionErrors += 1;
+        if (recognitionErrors < 12) ensureRecognition();
+      }, 250);
+    }
+  };
+  recognition = rec;
+  try {
+    rec.start();
+  } catch {
+    recognition = null;
+  }
+}
+function startRecognitionLoop() {
+  if (!SRClass) {
+    setVoiceNotice(
+      voiceLangNow === "en"
+        ? "This browser has no speech input — bot replies will still be read aloud."
+        : "این مرورگر ورودی صوتی ندارد؛ پاسخ‌های بات همچنان خوانده می‌شوند.",
+    );
+    return;
+  }
+  recognitionWanted = true;
+  ensureRecognition();
+}
+function stopRecognitionLoop() {
+  recognitionWanted = false;
+  clearTimeout(recognitionRestart);
+  recognitionRestart = null;
+  try {
+    recognition?.stop();
+  } catch {}
+  recognition = null;
+}
+
+const voiceSession = new VoiceSession({
+  speak: speakAdapter,
+  stopSpeak: stopSpeakAdapter,
+  send: (text) => {
+    if (currentBotId) postBotMessage(text, { source: "voice" });
+    else sendMessage("prompt", text, { source: "voice" });
+  },
+  onState: paintVoiceBar,
+});
+
+function speakCollected(items, nav) {
+  const continued = voiceLangNow === "en" ? "continued on screen." : "ادامه در صفحه است.";
+  const parts = items.map((i) => stripForSpeech(i.text, { continued })).filter(Boolean);
+  if (!parts.length) return;
+  const joined = parts.join(" ");
+  nav.push(joined);
+  voiceSession.speakReply(joined);
+}
+function primeMainSpoken() {
+  if (!lastSnapshot) return;
+  collectSpeakable(viewModel(lastSnapshot).messages, spokenKeysMain);
+  mainSpokenPrimed = true;
+}
+function maybeSpeakMain(view) {
+  if (!voiceEnabled) return;
+  speakCollected(collectSpeakable(view.messages, spokenKeysMain), navMain);
+}
+
+function storedVoicePrefs() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(VOICE_KEY) || "{}");
+    return { on: !!raw.on, lang: raw.lang === "en" ? "en" : "fa" };
+  } catch {
+    return { on: false, lang: "fa" };
+  }
+}
+function persistVoicePrefs() {
+  try {
+    localStorage.setItem(VOICE_KEY, JSON.stringify({ on: voiceEnabled, lang: voiceLangNow }));
+  } catch {}
+}
+function postVoiceMode() {
+  fetch("/api/voice-mode", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ on: voiceEnabled, lang: voiceLangNow }),
+  }).catch(() => {});
+}
+function applyVoice(on) {
+  voiceEnabled = on;
+  voiceNotice = "";
+  voiceToggleBtn?.setAttribute("aria-pressed", String(on));
+  if (voiceBar) voiceBar.hidden = !on;
+  if (voiceLangSelect) voiceLangSelect.value = voiceLangNow;
+  if (on) {
+    voiceSession.enable(voiceLangNow);
+    primeMainSpoken();
+    if (!window.speechSynthesis) {
+      setVoiceNotice(voiceLangNow === "en" ? "This device has no speech output." : "این دستگاه صدای خواندن ندارد.");
+    }
+    startRecognitionLoop();
+  } else {
+    voiceSession.disable();
+    stopRecognitionLoop();
+  }
+  persistVoicePrefs();
+  postVoiceMode();
+  paintVoiceBar(voiceSession.state, {});
+}
+voiceToggleBtn?.addEventListener("click", () => applyVoice(!voiceEnabled));
+voiceLangSelect?.addEventListener("change", () => {
+  voiceLangNow = voiceLangSelect.value === "en" ? "en" : "fa";
+  voiceSession.setLang(voiceLangNow);
+  persistVoicePrefs();
+  postVoiceMode();
+  if (voiceEnabled) {
+    const was = recognitionWanted;
+    stopRecognitionLoop();
+    if (was) startRecognitionLoop();
+  }
+  paintVoiceBar(voiceSession.state, {});
+});
+voiceRepeatBtn?.addEventListener("click", () => {
+  const t = activeNav().repeat();
+  if (t) voiceSession.speakNow(t);
+});
+voicePrevBtn?.addEventListener("click", () => {
+  const t = activeNav().prev();
+  if (t) voiceSession.speakNow(t);
+});
+voiceNextBtn?.addEventListener("click", () => {
+  const t = activeNav().next();
+  if (t) voiceSession.speakNow(t);
+});
+document.getElementById("voice-stop")?.addEventListener("click", () => voiceSession.stopSpeakingNow());
+document.getElementById("voice-send-draft")?.addEventListener("click", () => voiceSession.sendFromDraft());
+document.getElementById("voice-discard-draft")?.addEventListener("click", () => voiceSession.discardDraft());
+
+// Restore a previous voice preference (permission may need a fresh toggle
+// click in some browsers — the bar's error notice says so).
+{
+  const prefs = storedVoicePrefs();
+  voiceLangNow = prefs.lang;
+  if (prefs.on) applyVoice(true);
+  else if (voiceLangSelect) voiceLangSelect.value = voiceLangNow;
+}
+
 // Sessions lists show the newest page by default — with hundreds of
 // session files, rendering them all (and re-rendering every poll) is
 // exactly what the user does not want. "show all" opts in, in a
@@ -793,6 +1111,7 @@ function sessionMoreRow(label, onClick) {
  * the director's. Switching back (general row / back button) restores both.
  */
 function setBotView(bot) {
+  voiceSession.stopSpeakingNow(); // switching views silences the previous view's speech
   botViewGeneration += 1;
   document.querySelector(".shell")?.classList.toggle("bot-mode", !!bot);
   document.getElementById("bot-view").hidden = !bot;
@@ -847,6 +1166,16 @@ function paintBotMessages(messages) {
       if (node) row.append(node);
     }
     logEl.append(row);
+  }
+  // Voice: prime on first paint of a bot view (never speak its history),
+  // then speak each new finished bot reply once.
+  if (voiceEnabled && currentBotId) {
+    if (botSpokenPrimedGen !== botViewGeneration) {
+      collectSpeakable(list, spokenKeysBot);
+      botSpokenPrimedGen = botViewGeneration;
+    } else {
+      speakCollected(collectSpeakable(list, spokenKeysBot), navBot);
+    }
   }
   if (optimisticBotText) {
     const row = el("article", "message user bot-msg");
@@ -1130,14 +1459,9 @@ botCompactBtn.addEventListener("click", async () => {
   }
 });
 
-document.getElementById("bot-main-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  if (!currentBotId) return;
+async function postBotMessage(message, { source } = {}) {
   const botInput = document.getElementById("bot-main-input");
-  const sendBtn = document.getElementById("bot-main-send");
-  const message = botInput.value.trim();
-  if (!message) return;
-  botInput.value = "";
+  const btn = document.getElementById("bot-main-send");
   // Optimistic bubble: the send itself waits for the full reply server-side,
   // but the user must see their message (and then live progress) instantly.
   optimisticBotText = message;
@@ -1147,21 +1471,31 @@ document.getElementById("bot-main-form").addEventListener("submit", async (event
   optimisticRow.append(el("div", "text", message));
   logEl.append(optimisticRow);
   logEl.scrollTop = logEl.scrollHeight;
-  sendBtn.disabled = true;
-  sendBtn.textContent = "sending…";
+  btn.disabled = true;
+  btn.textContent = "sending…";
   try {
     await fetch(`/api/bots/${encodeURIComponent(currentBotId)}/send`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ message }),
+      body: JSON.stringify(source ? { message, source } : { message }),
     }).catch(() => null);
     await loadBotTranscript();
     await loadBotSessions(true);
   } finally {
-    sendBtn.disabled = false;
-    sendBtn.textContent = "send";
+    btn.disabled = false;
+    btn.textContent = "send";
     botInput.focus();
   }
+}
+
+document.getElementById("bot-main-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!currentBotId) return;
+  const botInput = document.getElementById("bot-main-input");
+  const message = botInput.value.trim();
+  if (!message) return;
+  botInput.value = "";
+  await postBotMessage(message);
 });
 
 async function loadBots() {

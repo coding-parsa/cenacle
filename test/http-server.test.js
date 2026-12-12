@@ -8,6 +8,7 @@ import { PromptRejected } from "../src/app/chat-service.js";
 import { AuditLog } from "../src/board/audit-log.js";
 import { BoardStore } from "../src/board/board-store.js";
 import { CardScheduler } from "../src/board/scheduler.js";
+import { VoiceModeStore } from "../src/app/voice-mode.js";
 
 function fakeService() {
   const subs = new Set();
@@ -33,8 +34,9 @@ function fakeService() {
       service.thinking = level;
       return { model: null, thinkingLevel: level };
     },
-    async prompt(text) {
+    async prompt(text, opts) {
       service.prompts.push(text);
+      service.promptOpts = opts;
       return { disposition: "started" };
     },
     async steer(text) {
@@ -134,6 +136,48 @@ test("run endpoint reports the real disposition: blocked dep is refused, unmet d
   for (let i = 0; i < 100 && board.getCard(free.id).status !== "merged"; i++) await new Promise((r) => setTimeout(r, 5));
   assert.equal(board.getCard(free.id).status, "merged");
   await server.stop();
+});
+
+test("voice-mode endpoints validate and persist; prompt/bot-send carry source", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pidesk-voice-"));
+  const voiceMode = new VoiceModeStore({ file: path.join(dir, "voice-mode.json") });
+  const sentToBot = [];
+  const fakeBots = {
+    listBots: () => [],
+    async send(id, message, opts) {
+      sentToBot.push([id, message, opts]);
+      return "bot reply";
+    },
+  };
+  const { server, service, url } = await makeServer(fakeService(), { voiceMode, bots: fakeBots });
+  const json = { "content-type": "application/json" };
+  const get0 = await (await fetch(`${url}/api/voice-mode`)).json();
+  assert.deepEqual(get0, { on: false, lang: "fa" });
+  const set = await fetch(`${url}/api/voice-mode`, { method: "POST", headers: json, body: JSON.stringify({ on: true, lang: "en" }) });
+  assert.equal(set.status, 200);
+  assert.deepEqual(await set.json(), { on: true, lang: "en" });
+  assert.deepEqual(voiceMode.get(), { on: true, lang: "en" });
+  for (const bad of [{ on: "yes" }, { on: true, lang: "de" }, {}]) {
+    const res = await fetch(`${url}/api/voice-mode`, { method: "POST", headers: json, body: JSON.stringify(bad) });
+    assert.equal(res.status, 400, JSON.stringify(bad));
+  }
+  const prompted = await fetch(`${url}/api/prompt`, { method: "POST", headers: json, body: JSON.stringify({ message: "hi", source: "voice" }) });
+  assert.equal(prompted.status, 200);
+  assert.equal(service.promptOpts.source, "voice");
+  const badSource = await fetch(`${url}/api/prompt`, { method: "POST", headers: json, body: JSON.stringify({ message: "hi", source: "bogus" }) });
+  assert.equal(badSource.status, 400);
+  const botSent = await fetch(`${url}/api/bots/alpha/send`, { method: "POST", headers: json, body: JSON.stringify({ message: "yo", source: "voice" }) });
+  assert.equal(botSent.status, 200);
+  assert.equal(sentToBot[0][2].source, "voice");
+  const badBotSource = await fetch(`${url}/api/bots/alpha/send`, { method: "POST", headers: json, body: JSON.stringify({ message: "yo", source: "bogus" }) });
+  assert.equal(badBotSource.status, 400);
+  await server.stop();
+
+  const bare = await makeServer(fakeService(), {});
+  assert.deepEqual(await (await fetch(`${bare.url}/api/voice-mode`)).json(), { on: false, lang: "fa" });
+  const noStore = await fetch(`${bare.url}/api/voice-mode`, { method: "POST", headers: json, body: JSON.stringify({ on: true }) });
+  assert.equal(noStore.status, 404);
+  await bare.server.stop();
 });
 
 test("audit endpoint serves newest-first events with filters; bad params are 400", async () => {

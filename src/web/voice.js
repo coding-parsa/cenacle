@@ -1,0 +1,512 @@
+// Voice mode logic (pure, DOM-free): wake-phrase detection, speech-text
+// cleanup, speakable-message picking, reply navigation, and the
+// VoiceSession state machine. The browser adapters (SpeechRecognition /
+// speechSynthesis) live in app.js and feed this machine transcripts and
+// send it speech callbacks — which is also what makes the whole flow
+// testable in Node with fakes. See docs/specs/voice-mode.md.
+
+export function normalizeSpeech(text) {
+  return String(text ?? "")
+    .toLowerCase()
+    .replace(/ي/g, "ی")
+    .replace(/ك/g, "ک")
+    .replace(/ة/g, "ه")
+    .replace(/[أإ]/g, "ا")
+    .replace(/ؤ/g, "و")
+    .replace(/[\u064b-\u065f\u0670\u200c]/g, "")
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const RAW_PHRASES = {
+  start: ["hey cenacle", "هی سناکل", "هی سیناکل", "هی کناکل"],
+  end: ["end cenacle", "تمام سناکل", "تمام سیناکل", "تمام کناکل", "سناکل تمام", "کناکل تمام", "پایان سناکل", "پایان کناکل"],
+  confirm: [
+    "ok cenacle", "okay cenacle", "send cenacle",
+    "تأیید سناکل", "تایید سناکل", "تأیید کناکل", "تایید کناکل",
+    "ارسال سناکل", "ارسال کناکل", "باشه سناکل", "باشه کناکل",
+  ],
+  cancel: ["cancel cenacle", "لغو سناکل", "لغو کناکل", "کنسل سناکل", "کنسل کناکل"],
+};
+
+export const COMMAND_PHRASES = Object.fromEntries(
+  Object.entries(RAW_PHRASES).map(([k, v]) => [k, v.map(normalizeSpeech)]),
+);
+
+// Original-text regexes with Arabic/Persian letter alternates, so a phrase
+// can be located (and stripped) in the user's un-normalized transcript.
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const charRe = (ch) =>
+  ch === "ی" ? "[یي]" : ch === "ک" ? "[کك]" : ch === "ه" ? "[هة]" : ch === "أ" ? "[أإا]" : escapeRe(ch);
+const phraseRegex = (raw) =>
+  new RegExp(raw.trim().split(/\s+/).map((w) => [...w].map(charRe).join("")).join("\\s+"), "i");
+const PHRASE_RES = Object.fromEntries(
+  Object.entries(RAW_PHRASES).map(([k, v]) => [k, v.map(phraseRegex)]),
+);
+
+/** Earliest command phrase in the transcript (word-boundary matched). */
+export function detectCommand(text) {
+  const norm = normalizeSpeech(text);
+  if (!norm) return null;
+  const padded = ` ${norm} `;
+  let best = null;
+  for (const [command, phrases] of Object.entries(COMMAND_PHRASES)) {
+    for (const phrase of phrases) {
+      const at = padded.indexOf(` ${phrase} `);
+      if (at >= 0 && (!best || at < best.index)) best = { command, phrase, index: at }; // at is in padded coords; only ordering matters
+    }
+  }
+  return best;
+}
+
+/** Split original text around the first occurrence of a command phrase. */
+export function splitCommand(text, command) {
+  const raw = String(text ?? "");
+  let best = null;
+  for (const re of PHRASE_RES[command] || []) {
+    const m = re.exec(raw);
+    if (m && (!best || m.index < best.index)) best = m;
+  }
+  if (!best) return null;
+  return { before: raw.slice(0, best.index), after: raw.slice(best.index + best[0].length) };
+}
+
+export function stripCommands(text) {
+  let out = String(text ?? "");
+  for (const res of Object.values(PHRASE_RES)) {
+    for (const re of res) out = out.replace(new RegExp(re.source, "gi"), " ");
+  }
+  return out.replace(/\s+/g, " ").trim();
+}
+
+/** Markdown → speakable plain text: code dropped, links → their text,
+ *  tables flattened, emphasis markers gone, length capped. */
+export function stripForSpeech(text, { maxChars = 1500, continued = "" } = {}) {
+  let t = String(text ?? "");
+  t = t.replace(/```[\s\S]*?```/g, " ").replace(/~~~[\s\S]*?~~~/g, " ");
+  t = t.replace(/!\[[^\]]*\]\([^)]*\)/g, " ");
+  t = t.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");
+  t = t.replace(/\[([^\]]*)\]\[[^\]]*\]/g, "$1");
+  t = t.replace(/`([^`]*)`/g, "$1");
+  t = t
+    .split("\n")
+    .map((line) => {
+      const trimmed = line.trim();
+      if (/^\|?[\s:|-]+$/.test(trimmed) && trimmed.includes("-")) return " ";
+      return trimmed
+        .replace(/^#{1,6}\s*/, "")
+        .replace(/^>\s?/, "")
+        .replace(/^(?:[-*+]|\d+[.)])\s+/, "")
+        .replace(/https?:\/\/\S+/g, " ")
+        .replace(/\|/g, " ")
+        .replace(/\*\*([^*]+)\*\*/g, "$1")
+        .replace(/__([^_]+)__/g, "$1")
+        .replace(/\*([^*]+)\*/g, "$1")
+        .replace(/\*/g, " ");
+    })
+    .join(" ");
+  t = t.replace(/\s+/g, " ").trim();
+  if (t.length > maxChars) {
+    let cut = t.slice(0, maxChars);
+    const sp = cut.lastIndexOf(" ");
+    if (sp > maxChars * 0.6) cut = cut.slice(0, sp);
+    t = `${cut.trim()} ${continued}`.trim();
+  }
+  return t;
+}
+
+/** Split long speech into utterance-sized chunks (Chrome truncates very
+ *  long utterances): sentence-aware, then word-wrapped. */
+export function splitForSpeech(text, maxChunk = 220) {
+  const flat = String(text ?? "").replace(/\s+/g, " ").trim();
+  if (!flat) return [];
+  const pieces = flat.match(/[^.!?؟…]+[.!?؟…]*/g) || [flat];
+  const chunks = [];
+  for (const piece of pieces) {
+    let rest = piece.trim();
+    if (!rest) continue;
+    while (rest.length > maxChunk) {
+      let cut = rest.lastIndexOf(" ", maxChunk);
+      if (cut < maxChunk * 0.4) cut = maxChunk;
+      chunks.push(rest.slice(0, cut).trim());
+      rest = rest.slice(cut).trim();
+    }
+    if (rest) chunks.push(rest);
+  }
+  return chunks.filter(Boolean);
+}
+
+/** New speakable items from a message list: finished assistant text and
+ *  error/warning notices. Keys are added to `spokenKeys` as they are
+ *  picked, so each block is picked exactly once. */
+export function collectSpeakable(messages, spokenKeys) {
+  const out = [];
+  for (const msg of messages || []) {
+    (msg.blocks || []).forEach((block, bi) => {
+      const key = `${msg.id}:${bi}`;
+      if (spokenKeys.has(key)) return;
+      let text = null;
+      if (msg.role === "assistant" && block.kind === "text" && String(block.text || "").trim()) text = block.text;
+      else if (block.kind === "notice" && (block.level === "error" || block.level === "warning") && String(block.text || "").trim()) text = block.text;
+      if (text != null) {
+        spokenKeys.add(key);
+        out.push({ key, text });
+      }
+    });
+  }
+  return out;
+}
+
+/** Replay controller model: every spoken reply, newest current. */
+export class MessageNavigator {
+  constructor() {
+    this.items = [];
+    this.index = -1;
+  }
+  push(text) {
+    this.items.push(String(text));
+    this.index = this.items.length - 1;
+    return this.current();
+  }
+  current() {
+    return this.index >= 0 && this.index < this.items.length ? this.items[this.index] : null;
+  }
+  repeat() {
+    return this.current();
+  }
+  prev() {
+    if (this.index > 0) this.index -= 1;
+    return this.current();
+  }
+  next() {
+    if (this.index < this.items.length - 1) this.index += 1;
+    return this.current();
+  }
+  get size() {
+    return this.items.length;
+  }
+}
+
+const TEXTS = {
+  fa: {
+    nothing: "چیزی نشنیدم. بعد از گفتن «هی سناکل» حرف بزن.",
+    cancelled: "لغو شد.",
+    notSent: "ارسال نشد.",
+    sent: "ارسال شد.",
+  },
+  en: {
+    nothing: "I didn't hear anything. Say hey cenacle and speak.",
+    cancelled: "Cancelled.",
+    notSent: "Not sent.",
+    sent: "Sent.",
+  },
+};
+
+const joinSpace = (a, b) => [String(a || "").trim(), String(b || "").trim()].filter(Boolean).join(" ");
+
+/**
+ * Hands-free conversation state machine. Adapters are injected:
+ * speak(text, onend), stopSpeak(), send(text). Transcripts arrive via
+ * hear({text, final}); replies to speak via speakReply().
+ */
+export class VoiceSession {
+  constructor({
+    speak = (text, onend) => onend?.(),
+    stopSpeak = () => {},
+    send = () => {},
+    onState = () => {},
+    lang = "fa",
+    confirmMs = 10_000,
+    silenceMs = 6_000,
+    schedule = (fn, ms) => setTimeout(fn, ms),
+    unschedule = (h) => clearTimeout(h),
+  } = {}) {
+    this.speakCb = speak;
+    this.stopSpeakCb = stopSpeak;
+    this.sendCb = send;
+    this.onStateCb = onState;
+    this.lang = lang === "en" ? "en" : "fa";
+    this.confirmMs = confirmMs;
+    this.silenceMs = silenceMs;
+    this.schedule = schedule;
+    this.unschedule = unschedule;
+    this.state = "off";
+    this.draft = "";
+    this.interim = "";
+    this.lastDraft = "";
+    this.pendingReply = null;
+    this.token = 0;
+    this.silenceH = null;
+    this.confirmH = null;
+  }
+
+  #emit() {
+    this.onStateCb(this.state, { draft: this.draft, lastDraft: this.lastDraft, interim: this.interim });
+  }
+  #setState(state) {
+    this.state = state;
+    this.#emit();
+  }
+  #clearSilence() {
+    if (this.silenceH != null) this.unschedule(this.silenceH);
+    this.silenceH = null;
+  }
+  #clearConfirm() {
+    if (this.confirmH != null) this.unschedule(this.confirmH);
+    this.confirmH = null;
+  }
+  #speak(text, after) {
+    const token = ++this.token;
+    this.speakCb(text, () => {
+      if (token !== this.token || this.state === "off") return;
+      after?.();
+    });
+  }
+  #stopSpeaking() {
+    this.token += 1;
+    try {
+      this.stopSpeakCb();
+    } catch {}
+  }
+
+  enable(lang) {
+    if (lang) this.lang = lang === "en" ? "en" : "fa";
+    this.#setState("idle");
+  }
+  setLang(lang) {
+    this.lang = lang === "en" ? "en" : "fa";
+  }
+  disable() {
+    this.#clearSilence();
+    this.#clearConfirm();
+    this.#stopSpeaking();
+    this.draft = "";
+    this.interim = "";
+    this.pendingReply = null;
+    this.#setState("off");
+  }
+
+  #armSilence() {
+    this.#clearSilence();
+    this.silenceH = this.schedule(() => {
+      this.silenceH = null;
+      if (this.state === "recording") this.#finalize();
+    }, this.silenceMs);
+  }
+  #armConfirm() {
+    this.#clearConfirm();
+    this.confirmH = this.schedule(() => {
+      this.confirmH = null;
+      if (this.state !== "confirm") return;
+      this.lastDraft = this.draft;
+      this.draft = "";
+      this.interim = "";
+      this.#setState("speaking");
+      this.#speak(TEXTS[this.lang].notSent, () => this.#toIdle());
+    }, this.confirmMs);
+  }
+  #enterRecording(initial = "") {
+    this.#clearSilence();
+    this.#clearConfirm();
+    this.draft = String(initial || "").trim();
+    this.interim = "";
+    this.#setState("recording");
+    this.#armSilence();
+  }
+  #toIdle() {
+    this.#clearSilence();
+    this.#clearConfirm();
+    this.interim = "";
+    this.#setState("idle");
+    if (this.pendingReply) {
+      const text = this.pendingReply;
+      this.pendingReply = null;
+      this.speakReply(text);
+    }
+  }
+  #finalize() {
+    this.#clearSilence();
+    if (this.interim && !detectCommand(this.interim)) this.draft = joinSpace(this.draft, this.interim);
+    this.interim = "";
+    const text = this.draft.trim();
+    if (!text) {
+      this.#setState("speaking");
+      this.#speak(TEXTS[this.lang].nothing, () => this.#toIdle());
+      return;
+    }
+    this.draft = text;
+    this.lastDraft = text;
+    this.#setState("readback");
+    this.#speak(text, () => {
+      if (this.state !== "readback") return;
+      this.#setState("confirm");
+      this.#armConfirm();
+    });
+  }
+  #doSend() {
+    this.#clearSilence();
+    this.#clearConfirm();
+    const text = (this.draft || "").trim();
+    this.draft = "";
+    this.lastDraft = "";
+    this.interim = "";
+    if (text) this.sendCb(text);
+    this.#setState("speaking");
+    this.#speak(TEXTS[this.lang].sent, () => this.#toIdle());
+  }
+  #cancelFlow() {
+    this.#clearSilence();
+    this.#clearConfirm();
+    this.#stopSpeaking();
+    this.lastDraft = this.draft || this.lastDraft;
+    this.draft = "";
+    this.interim = "";
+    this.#setState("speaking");
+    this.#speak(TEXTS[this.lang].cancelled, () => this.#toIdle());
+  }
+
+  /** A finished bot reply to read aloud. Queued while the user is busy
+   *  recording/confirming; replaces current speech when already speaking. */
+  speakReply(text) {
+    const t = String(text || "").trim();
+    if (!t || this.state === "off") return false;
+    if (this.state === "idle") {
+      this.#setState("speaking");
+      this.#speak(t, () => this.#toIdle());
+    } else if (this.state === "speaking") {
+      this.#stopSpeaking();
+      this.#speak(t, () => this.#toIdle());
+    } else {
+      this.pendingReply = t;
+    }
+    return true;
+  }
+
+  /** Controller-driven replay (repeat/prev/next). Refused mid-recording
+   *  and during readback; from confirm it returns to confirm afterwards. */
+  speakNow(text) {
+    const t = String(text || "").trim();
+    if (!t || this.state === "off" || this.state === "recording" || this.state === "readback") return false;
+    if (this.state === "confirm") {
+      this.#clearConfirm();
+      this.#setState("speaking");
+      this.#speak(t, () => {
+        if (this.state !== "speaking") return;
+        this.#setState("confirm");
+        this.#armConfirm();
+      });
+      return true;
+    }
+    return this.speakReply(t);
+  }
+
+  stopSpeakingNow() {
+    if (this.state === "speaking") {
+      this.#stopSpeaking();
+      this.#toIdle();
+    } else if (this.state === "readback") {
+      this.#stopSpeaking();
+      this.#setState("confirm");
+      this.#armConfirm();
+    }
+  }
+
+  /** Manual send of the retained draft (after a confirm timeout). */
+  sendFromDraft() {
+    if (this.state === "recording" || this.state === "readback" || this.state === "speaking" || this.state === "off") return false;
+    const text = (this.draft || this.lastDraft || "").trim();
+    if (!text) return false;
+    this.draft = text;
+    this.lastDraft = "";
+    this.#doSend();
+    return true;
+  }
+  discardDraft() {
+    const had = Boolean(this.draft || this.lastDraft);
+    this.draft = "";
+    this.lastDraft = "";
+    this.interim = "";
+    if (this.state === "confirm") {
+      this.#clearConfirm();
+      this.#setState("idle");
+    } else {
+      this.#emit();
+    }
+    return had;
+  }
+
+  hear({ text, final = false } = {}) {
+    if (this.state === "off") return;
+    const raw = String(text ?? "");
+    if (!raw.trim()) return;
+    const det = detectCommand(raw);
+    const split = det ? splitCommand(raw, det.command) : null;
+    const after = split ? split.after.trim() : "";
+
+    if (this.state === "recording" && !det) {
+      if (final) this.draft = joinSpace(this.draft, raw);
+      else this.interim = raw;
+      this.#armSilence();
+      this.#emit();
+      return;
+    }
+    if (this.state === "recording") this.interim = raw;
+
+    switch (this.state) {
+      case "idle":
+        if (det?.command === "start") this.#enterRecording(after);
+        return;
+      case "recording":
+        if (!final) { this.#armSilence(); this.#emit(); return; } // commands act on finals here
+        if (det.command === "end") {
+          this.draft = joinSpace(this.draft, split?.before || "");
+          this.#finalize();
+        } else if (det.command === "start") {
+          this.#enterRecording(after);
+        } else if (det.command === "cancel") {
+          this.#cancelFlow();
+        } else {
+          this.draft = joinSpace(this.draft, raw);
+          this.interim = "";
+          this.#armSilence();
+          this.#emit();
+        }
+        return;
+      case "readback":
+        if (det?.command === "start") {
+          this.#stopSpeaking();
+          this.pendingReply = null;
+          this.#enterRecording(after);
+        } else if (det?.command === "cancel") {
+          this.#cancelFlow();
+        }
+        return;
+      case "confirm":
+        if (det?.command === "confirm" && final) this.#doSend();
+        else if (det?.command === "cancel") this.#cancelFlow();
+        else if (det?.command === "start") {
+          this.pendingReply = null;
+          this.#enterRecording(after);
+        } else if (det?.command === "end" && final) {
+          this.#clearConfirm();
+          this.#setState("readback");
+          this.#speak(this.draft, () => {
+            if (this.state !== "readback") return;
+            this.#setState("confirm");
+            this.#armConfirm();
+          });
+        }
+        return;
+      case "speaking":
+        if (det?.command === "start") {
+          this.#stopSpeaking();
+          this.pendingReply = null;
+          this.#enterRecording(after);
+        }
+        return;
+      default:
+        return;
+    }
+  }
+}

@@ -13,6 +13,7 @@ import { BoardStore } from "./board/board-store.js";
 import { WorkerRunner } from "./board/worker-runner.js";
 import { ActivityLog } from "./board/activity-log.js";
 import { AuditLog } from "./board/audit-log.js";
+import { VoiceModeStore } from "./app/voice-mode.js";
 import { CardScheduler } from "./board/scheduler.js";
 import { BoardWatcher, wakeMessage } from "./app/board-watcher.js";
 import { publishCard } from "./board/publish.js";
@@ -34,6 +35,7 @@ const validPort = (raw) => {
 };
 const env = process.env;
 const dataDir = env.CENACLE_DATA || path.join(os.homedir(), ".local", "share", "cenacle");
+const voiceModeFile = path.join(dataDir, "voice-mode.json");
 const sessionDir = path.join(dataDir, "sessions");
 fs.mkdirSync(sessionDir, { recursive: true });
 
@@ -73,6 +75,7 @@ const engine = new PiEngine({
     PI_ROUTER_CHAIN: routerChain,
     CENACLE_HTTP: `http://127.0.0.1:${validPort(env.CENACLE_PORT)}`,
     CENACLE_PORT: String(validPort(env.CENACLE_PORT)),
+    CENACLE_VOICE_FILE: voiceModeFile,
   },
 });
 
@@ -85,6 +88,12 @@ const auditTap = (event) => {
   audit.record(event);
 };
 audit.record({ actor: "system", type: "server_started", cwd: engine.opts.cwd, dataDir });
+
+// Voice-mode flag shared with the browser UI: toggling it (POST
+// /api/voice-mode) makes every director/bot reply spoken-style via the
+// extension's before_agent_start hook — no engine restart needed.
+const voiceMode = new VoiceModeStore({ file: voiceModeFile });
+voiceMode.load();
 
 const compactThreshold = Number(env.CENACLE_COMPACT_THRESHOLD_TOKENS || 240_000);
 // pi keeps its queue only in memory; persist the undelivered remainder so a
@@ -250,6 +259,7 @@ const bots = new BotService({
         CENACLE_BOT_ID: opts.botId || "",
         CENACLE_HTTP: `http://127.0.0.1:${validPort(env.CENACLE_PORT)}`,
         CENACLE_PORT: String(validPort(env.CENACLE_PORT)),
+        CENACLE_VOICE_FILE: voiceModeFile,
       },
     }),
 });
@@ -264,6 +274,7 @@ const app = createHttpServer({
   runner: guardedRunner,
   scheduler,
   audit,
+  voiceMode,
   onCardActivity: async (id) => runner.activityFor(id),
   onPublishCard: async (card, body) => {
     const repoDir = card.botId ? botStore.getBot(card.botId).path : engine.opts.cwd;

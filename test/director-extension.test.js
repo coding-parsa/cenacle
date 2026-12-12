@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import directorExtension from "../src/extensions/director.js";
 
 function setup(fetchImpl) {
@@ -30,6 +33,40 @@ test("board tools are registered with the expected names", () => {
   const { tools } = setup(async () => jsonResponse(200, {}));
   for (const name of ["board_list_cards", "board_create_card", "board_run_card", "board_run_many", "bot_add", "bot_list", "bot_send"]) {
     assert.ok(tools.has(name), `missing tool ${name}`);
+  }
+});
+
+test("before_agent_start appends the voice paragraph only when the flag file is on", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "voice-flag-"));
+  const file = path.join(dir, "voice-mode.json");
+  const prev = process.env.CENACLE_VOICE_FILE;
+  process.env.CENACLE_VOICE_FILE = file;
+  try {
+    const handlers = new Map();
+    directorExtension({
+      registerTool() {},
+      registerCommand() {},
+      on(event, fn) {
+        handlers.set(event, fn);
+      },
+    });
+    const fn = handlers.get("before_agent_start");
+    assert.ok(fn, "before_agent_start handler registered");
+    fs.writeFileSync(file, JSON.stringify({ on: false, lang: "fa" }));
+    assert.equal(await fn({ systemPrompt: "BASE" }), undefined);
+    fs.writeFileSync(file, JSON.stringify({ on: true, lang: "fa" }));
+    const fa = await fn({ systemPrompt: "BASE" });
+    assert.match(fa.systemPrompt, /^BASE/);
+    assert.match(fa.systemPrompt, /حالت صوتی/);
+    fs.writeFileSync(file, JSON.stringify({ on: true, lang: "en" }));
+    assert.match((await fn({ systemPrompt: "BASE" })).systemPrompt, /Voice mode/);
+    fs.writeFileSync(file, "{corrupt");
+    assert.equal(await fn({ systemPrompt: "BASE" }), undefined);
+    fs.rmSync(file);
+    assert.equal(await fn({ systemPrompt: "BASE" }), undefined);
+  } finally {
+    if (prev === undefined) delete process.env.CENACLE_VOICE_FILE;
+    else process.env.CENACLE_VOICE_FILE = prev;
   }
 });
 

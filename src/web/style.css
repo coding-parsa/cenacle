@@ -205,6 +205,28 @@ body:not(.show-details) .tool.internal:not(.error) { display: none; }
   white-space: pre-wrap;
 }
 #details-toggle[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+#voice-toggle[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+.voice-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  font-size: 13px;
+}
+.voice-bar[hidden] { display: none; }
+.voice-state { font-weight: 600; white-space: nowrap; }
+#voice-bar[data-state="recording"] .voice-state { color: var(--err); }
+#voice-bar[data-state="speaking"] .voice-state,
+#voice-bar[data-state="readback"] .voice-state { color: var(--accent); }
+#voice-bar[data-state="confirm"] .voice-state { color: var(--warn); }
+.voice-live { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 160px; min-width: 0; }
+.voice-controls, .voice-draft-row { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.voice-btn { min-height: 44px; padding: 6px 12px; }
+.voice-lang-label { display: inline-flex; gap: 6px; align-items: center; color: var(--dim); }
+.voice-draft { color: var(--text); overflow-wrap: anywhere; }
 .audit-drawer { margin-top: 14px; }
 .audit-drawer summary { cursor: pointer; font-weight: 600; }
 .audit-list {

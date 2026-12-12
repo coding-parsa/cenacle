@@ -1,6 +1,7 @@
 // Director tools: pi extension giving the director session access to the
 // board through the same HTTP doors the UI uses. The board stays the single
 // source of truth; this file only translates tool calls into HTTP calls.
+import fs from "node:fs";
 
 const baseUrl =
   process.env.CENACLE_HTTP ||
@@ -30,6 +31,27 @@ const summarize = (card) =>
   (card.failReason ? ` — FAILED: ${card.failReason}` : "");
 
 export default function directorTools(pi) {
+  // Voice mode: when the browser has flipped the shared flag file on, this
+  // director's replies are being read aloud to a person who may be driving.
+  // Append spoken-style instructions to the system prompt for this turn —
+  // dynamically, so toggling voice needs no engine restart.
+  const VOICE_FA =
+    "\n\nحالت صوتی فعال است: پاسخ تو با صدای بلند برای کاربر خوانده می‌شود و کاربر با صدا حرف می‌زند (احتمالاً دستش بند است، مثلاً پشت فرمان). پس خیلی کوتاه جواب بده: حداکثر ۱ تا ۲ جمله‌ی کوتاه و روان، بدون مارک‌داون، بدون لیست و جدول و کد و ایموجی. اگر سؤال داری فقط یک سؤال بپرس. اعداد و تاریخ‌ها را طوری بنویس که خواندنشان طبیعی باشد.";
+  const VOICE_EN =
+    "\n\nVoice mode is on: your reply will be read aloud and the user is speaking (probably hands-free, e.g. driving). Reply very briefly: at most 1-2 short plain sentences, no markdown, no lists, tables, code, or emoji. Ask at most one question. Write numbers and dates the way they sound.";
+  if (typeof pi.on === "function") {
+    pi.on("before_agent_start", async (event) => {
+      try {
+        const file = process.env.CENACLE_VOICE_FILE || process.env.PIDESK_MINI_VOICE_FILE || "";
+        if (!file) return;
+        const mode = JSON.parse(fs.readFileSync(file, "utf8"));
+        if (!mode?.on) return;
+        return { systemPrompt: `${event.systemPrompt}${mode.lang === "en" ? VOICE_EN : VOICE_FA}` };
+      } catch {
+        return; // missing/corrupt flag file: voice off, never break the turn
+      }
+    });
+  }
   pi.registerTool({
     name: "board_list_cards",
     label: "List board cards",

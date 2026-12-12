@@ -272,4 +272,8 @@ test("bots: send and model change are recorded with the bot id", async () => {
   assert.equal(sent.chars, "do the thing".length);
   const changed = events.find((e) => e.type === "bot_model_changed");
   assert.deepEqual([changed.botId, changed.provider, changed.modelId], ["b1", "prov", "model-x"]);
+  await service.send("proj", "voice note", { source: "voice" });
+  const allSent = events.filter((e) => e.type === "bot_message_sent");
+  assert.equal(allSent[0].source, "user"); // typed default
+  assert.equal(allSent.at(-1).source, "voice");
 });

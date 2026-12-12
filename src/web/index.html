@@ -16,6 +16,7 @@
           <span id="stats" class="stats"></span>
           <button id="settings-toggle" type="button" aria-expanded="false" aria-controls="settings">settings</button>
           <button id="details-toggle" type="button" aria-pressed="false" title="Show director tool traffic and board updates in chat (hidden by default; everything is always in the audit log)">details</button>
+          <button id="voice-toggle" type="button" aria-pressed="false" aria-controls="voice-bar" title="Voice mode: talk to the bot hands-free (wake word: hey cenacle)">voice</button>
           <button id="new-session" type="button" title="Compact this conversation in place (summarize and continue — not a fresh start)">new</button>
           <button id="clear-queue" type="button" hidden>clear queue</button>
           <button id="stop" type="button" hidden>stop</button>
@@ -26,6 +27,27 @@
             <input id="compact-threshold" type="number" min="0" step="1000" placeholder="off" aria-label="auto-compact threshold tokens" />
           </label>
           <p class="hint">Empty means off. Checked at the end of each run; pi compacts once and the chat notices the result.</p>
+        </section>
+        <section id="voice-bar" class="voice-bar" hidden aria-label="voice control">
+          <span id="voice-state" class="voice-state"></span>
+          <span id="voice-live" class="voice-live" aria-live="polite"></span>
+          <label class="voice-lang-label">lang
+            <select id="voice-lang" aria-label="voice language">
+              <option value="fa">فارسی</option>
+              <option value="en">English</option>
+            </select>
+          </label>
+          <span class="voice-controls">
+            <button id="voice-prev" class="voice-btn" type="button" title="Previous bot message">prev</button>
+            <button id="voice-repeat" class="voice-btn" type="button" title="Repeat last bot message">repeat</button>
+            <button id="voice-next" class="voice-btn" type="button" title="Next bot message">next</button>
+            <button id="voice-stop" class="voice-btn" type="button" title="Stop speaking">stop</button>
+          </span>
+          <span id="voice-draft-row" class="voice-draft-row" hidden>
+            <span id="voice-draft" class="voice-draft"></span>
+            <button id="voice-send-draft" class="voice-btn" type="button">send</button>
+            <button id="voice-discard-draft" class="voice-btn" type="button">discard</button>
+          </span>
         </section>
         <main id="log" aria-live="polite"></main>
         <section id="bot-view" class="bot-view" hidden aria-label="bot chat">
