@@ -25,6 +25,10 @@ const compactInput = document.getElementById("compact-threshold");
 const settingsPanel = document.getElementById("settings");
 const boardList = document.getElementById("board-list");
 const sessionList = document.getElementById("session-list");
+const boardToggle = document.getElementById("board-toggle");
+const boardBadge = document.getElementById("board-badge");
+const boardCloseBtn = document.getElementById("board-close");
+const boardScrim = document.getElementById("board-scrim");
 let currentSessionFile = null;
 const settingsToggle = document.getElementById("settings-toggle");
 
@@ -379,6 +383,36 @@ thinkingSelect.addEventListener("change", async () => {
 // countable in the toggle label so they never vanish silently.
 let historyOpen = false;
 
+// ---- board drawer (<=900px) --------------------------------------------------
+// On narrow screens the permanent sidebar cannot coexist with a usable chat,
+// so the board becomes a right-hand drawer. Desktop (>=901px) keeps the
+// always-visible sidebar; resizing up across the band clears the open state.
+function setBoardOpen(open, { focusToggle = false } = {}) {
+  document.body.classList.toggle("board-open", open);
+  boardToggle.setAttribute("aria-expanded", String(open));
+  boardScrim.hidden = !open;
+  if (open) boardCloseBtn.focus({ preventScroll: true });
+  else if (focusToggle) boardToggle.focus({ preventScroll: true });
+}
+
+function closeBoardDrawer() {
+  if (document.body.classList.contains("board-open")) setBoardOpen(false);
+}
+
+boardToggle.addEventListener("click", () => {
+  setBoardOpen(!document.body.classList.contains("board-open"));
+});
+boardCloseBtn.addEventListener("click", () => setBoardOpen(false, { focusToggle: true }));
+boardScrim.addEventListener("click", () => setBoardOpen(false));
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && document.body.classList.contains("board-open")) {
+    setBoardOpen(false, { focusToggle: true });
+  }
+});
+window.matchMedia("(min-width: 901px)").addEventListener?.("change", (event) => {
+  if (event.matches) setBoardOpen(false);
+});
+
 function paintCardRow(card) {
   const row = el("li", `card ${card.status}`);
   const head = el("div", "card-head");
@@ -437,6 +471,14 @@ async function loadBoard() {
       : allCards.filter((c) => c.botId === filter);
   const rows = boardView(visible);
   const { active, history } = partitionCards(rows);
+  // Mobile drawer badge: active count, red when a failed/blocked card waits
+  // in history ("!" when nothing is active but history needs attention).
+  const hasAlert = history.some((c) => c.status === "failed" || c.status === "blocked");
+  boardBadge.hidden = active.length === 0 && !hasAlert;
+  boardBadge.textContent = active.length ? String(active.length) : "!";
+  boardBadge.classList.toggle("has-alert", hasAlert);
+  boardToggle.classList.toggle("has-alert", hasAlert);
+  boardToggle.title = `${active.length} active card${active.length === 1 ? "" : "s"}${hasAlert ? " · has failed/blocked history" : ""}`;
   boardList.replaceChildren();
   if (!rows.length) {
     boardList.append(el("li", "card-empty", "no cards yet"));
@@ -726,6 +768,7 @@ async function loadBotSessions(force = false) {
     );
     item.title = session.file;
     item.addEventListener("click", async () => {
+      closeBoardDrawer(); // chosen from the drawer list: show the chat, not the list
       botViewGeneration += 1; // invalidate any in-flight transcript paint
       const res = await fetch(`/api/bots/${encodeURIComponent(id)}/sessions/switch`, {
         method: "POST",
@@ -768,6 +811,7 @@ async function loadBotSessions(force = false) {
 }
 
 function backToGeneral() {
+  closeBoardDrawer(); // chosen from the drawer list: show the chat, not the list
   currentBotId = null;
   currentBotSessionFile = null;
   botSessionSignature = "";
@@ -782,6 +826,7 @@ function backToGeneral() {
 }
 
 async function openBot(bot) {
+  closeBoardDrawer(); // chosen from the drawer list: show the chat, not the list
   currentBotId = bot.id;
   currentBotSessionFile = null; // default: the bot's newest conversation
   botSessionSignature = "";
@@ -926,6 +971,7 @@ async function loadSessions() {
     );
     item.title = session.file;
     item.addEventListener("click", async () => {
+      closeBoardDrawer(); // chosen from the drawer list: show the chat, not the list
       await fetch("/api/sessions/switch", {
         method: "POST",
         headers: { "content-type": "application/json" },

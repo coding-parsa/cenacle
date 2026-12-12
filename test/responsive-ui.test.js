@@ -1,0 +1,44 @@
+// Responsive contract: the layout bands, drawer hooks and mobile
+// ergonomics from docs/specs/responsive-ui.md must stay in the shipped
+// CSS/HTML/JS. (Layout itself is verified in a real browser at many
+// viewport sizes; this guards the hooks those checks rely on.)
+
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+const web = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src", "web");
+const css = fs.readFileSync(path.join(web, "style.css"), "utf8");
+const html = fs.readFileSync(path.join(web, "index.html"), "utf8");
+const app = fs.readFileSync(path.join(web, "app.js"), "utf8");
+
+test("shell is fluid on wide screens and dvh-height everywhere", () => {
+  assert.match(css, /\.shell\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s*clamp\(/s);
+  assert.match(css, /height:\s*100dvh/);
+  assert.match(css, /env\(safe-area-inset-bottom/);
+});
+
+test("board is a drawer at <=900px, toggled from the header", () => {
+  assert.match(css, /@media \(max-width: 900px\)/);
+  assert.match(css, /body\.board-open \.board\s*\{[^}]*transform:\s*none/s);
+  assert.match(css, /\.board\s*\{[^}]*transform:\s*translateX\(105%\)/s);
+  for (const id of ["board-toggle", "board-badge", "board-close", "board-scrim"]) {
+    assert.match(html, new RegExp(`id="${id}"`), `index.html needs #${id}`);
+    assert.match(app, new RegExp(id.replaceAll("-", "[-]")), `app.js must wire #${id}`);
+  }
+  assert.match(app, /boardBadge/);
+  assert.match(app, /matchMedia\("\(min-width: 901px\)"\)/); // resize past the band closes the drawer
+});
+
+test("small screens stack controls and keep targets tappable", () => {
+  assert.match(css, /@media \(max-width: 640px\)/);
+  assert.match(css, /@media \(max-width: 420px\)/);
+  assert.match(css, /@media \(pointer: coarse\)/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
+  assert.match(css, /@media \(max-height: 560px\)/);
+  // form fields >= 16px on small screens so iOS does not zoom on focus
+  const small = css.slice(css.indexOf("@media (max-width: 900px)"));
+  assert.match(small, /font-size:\s*16px/);
+});

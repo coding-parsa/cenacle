@@ -36,12 +36,13 @@ html, body {
 
 .shell {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 330px;
-  gap: 20px;
-  height: 100%;
-  max-width: 1280px;
+  grid-template-columns: minmax(0, 1fr) clamp(280px, 24vw, 360px);
+  gap: clamp(12px, 1.5vw, 24px);
+  height: 100vh;
+  height: 100dvh;
+  max-width: 1760px;
   margin: 0 auto;
-  padding: 0 16px;
+  padding: 0 clamp(12px, 1.5vw, 28px);
 }
 
 .main-col {
@@ -56,11 +57,6 @@ html, body {
   min-height: 0;
   border-left: 1px solid var(--line);
   padding: 12px 0 12px 16px;
-}
-
-@media (max-width: 860px) {
-  .shell { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; }
-  .board { border-left: none; border-top: 1px solid var(--line); padding: 10px 0; max-height: 38vh; }
 }
 
 header {
@@ -486,3 +482,184 @@ button:hover { border-color: var(--accent); }
   font: inherit;
 }
 #input:focus { outline: none; border-color: var(--accent); }
+
+/* ---- responsive layout (docs/specs/responsive-ui.md) ----------------------
+   Bands: >=1600 wide screens, 901-1599 desktop (permanent sidebar),
+   <=900 board drawer, <=640 phones, <=420 tiny phones. Fluid defaults
+   apply at every size; the bands below restyle only what must change. */
+
+#board-toggle, .board-close { display: none; }
+.board-top { display: contents; } /* desktop: h2 lays out as before, close hidden */
+.board-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #0e1116;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+.board-badge[hidden] { display: none; }
+.board-badge.has-alert { background: var(--err); color: #fff; }
+#board-toggle.has-alert { border-color: var(--err); }
+.board-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  background: rgba(0, 0, 0, 0.55);
+}
+.board-scrim[hidden] { display: none; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.combo input { width: clamp(170px, 24vw, 260px); }
+#model-list { min-width: min(320px, calc(100vw - 32px)); }
+.card-activity-dialog { max-height: 85vh; max-height: 85dvh; }
+#composer { padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }
+.bot-main-form { padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }
+#log, .bot-main-log, .board { overscroll-behavior: contain; }
+
+@media (min-width: 1600px) {
+  .shell { grid-template-columns: minmax(0, 1fr) clamp(320px, 22vw, 400px); }
+}
+
+@media (min-width: 1900px) {
+  body { font-size: 15px; }
+}
+
+@media (max-width: 1100px) {
+  header { gap: 8px; }
+  .stats { font-size: 11px; }
+}
+
+@media (max-width: 900px) {
+  .shell { grid-template-columns: minmax(0, 1fr); padding: 0 12px; }
+  body.board-open { overflow: hidden; }
+
+  header { flex-wrap: wrap; row-gap: 6px; padding: 10px 0; }
+  header #conn { order: 1; }
+  header h1 {
+    order: 2;
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #board-toggle { order: 3; display: inline-flex; align-items: center; }
+  #settings-toggle { order: 4; }
+  #new-session { order: 5; }
+  #clear-queue { order: 6; }
+  #stop { order: 7; }
+  header .stats {
+    order: 8;
+    flex-basis: 100%;
+    margin-left: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .board {
+    position: fixed;
+    top: 0;
+    right: 0;
+    z-index: 30;
+    width: min(360px, 92vw);
+    height: 100vh;
+    height: 100dvh;
+    transform: translateX(105%);
+    visibility: hidden;
+    transition: transform 0.22s ease, visibility 0s linear 0.22s;
+    background: var(--bg);
+    border-left: 1px solid var(--line);
+    padding: 14px 16px calc(14px + env(safe-area-inset-bottom, 0px));
+    box-shadow: -12px 0 32px rgba(0, 0, 0, 0.45);
+  }
+  body.board-open .board {
+    transform: none;
+    visibility: visible;
+    transition: transform 0.22s ease;
+  }
+  .board-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .board-close { display: inline-flex; }
+  #session-list { max-height: none; overflow: visible; }
+
+  /* >=16px fields: iOS zooms into smaller inputs on focus */
+  #input, #bot-main-input, .combo input, .control select,
+  .control input[type="number"], .board-filter-row select { font-size: 16px; }
+
+  .message.user .text { max-width: 94%; }
+  .dialog { width: calc(100vw - 24px); max-width: none; max-height: 88vh; max-height: 88dvh; }
+  .card-activity-dialog { width: calc(100vw - 16px); }
+  .tool-output { max-height: 40vh; max-height: 40dvh; }
+}
+
+@media (min-width: 901px) {
+  .board-scrim { display: none !important; } /* a stale open state must never shade the desktop */
+}
+
+@media (max-width: 640px) {
+  .shell { padding: 0 10px; }
+  header { gap: 6px; }
+  #log { padding: 12px 0; }
+  .bot-main-log { padding: 12px 0; }
+
+  #controls { flex-direction: column; align-items: stretch; gap: 8px; }
+  /* min-width:0 breaks the min-content chain (model input's text) that
+     otherwise forces the whole column wider than a phone viewport */
+  #composer, #controls, #controls .control, .combo input, #bot-main-input, #input { min-width: 0; }
+  #controls .control { width: 100%; }
+  #controls .control .combo { flex: 1; min-width: 0; }
+  .combo input { width: 100%; }
+  #controls .control select { flex: 1; min-width: 0; max-width: none; }
+  /* anchored to the combo's right edge (near the screen edge when stacked),
+     so the dropdown can never run past the viewport */
+  #model-list { left: auto; right: 0; width: min(480px, calc(100vw - 20px)); max-width: calc(100vw - 20px); min-width: 0; }
+
+  #send { min-width: 72px; min-height: 48px; }
+  #bot-main-send { min-width: 72px; min-height: 48px; }
+
+  .bot-view-head { flex-wrap: wrap; row-gap: 6px; }
+  #bot-view-title { flex-basis: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bot-tabs { flex-wrap: nowrap; overflow-x: auto; margin-left: 0; max-width: 100%; padding-bottom: 2px; }
+  .bot-tab { flex: 0 0 auto; white-space: nowrap; }
+
+  .dialog-actions button { flex: 1 1 auto; min-height: 44px; }
+  .tool-summary { min-width: 0; }
+  .card-activity-body { padding-right: 0; }
+  .board-filter-row select { min-height: 40px; }
+}
+
+@media (max-width: 420px) {
+  header h1 { font-size: 13px; letter-spacing: 0; }
+  header button { font-size: 12px; padding: 4px 7px; }
+  .message.user .text { max-width: 96%; }
+}
+
+@media (max-height: 560px) and (max-width: 900px) {
+  header { padding: 8px 0; }
+  #composer { padding-top: 8px; padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
+  .bot-main-form { padding-top: 8px; padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
+  #log, .bot-main-log { padding: 10px 0; }
+  .board .hint { display: none; }
+}
+
+@media (pointer: coarse) {
+  button { min-height: 40px; padding-top: 8px; padding-bottom: 8px; }
+  .session-row { padding: 10px 8px; }
+  .bot-tab { min-height: 40px; }
+  .history-toggle { min-height: 40px; }
+  .session-more { min-height: 40px; }
+  select { min-height: 40px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .board { transition: none; }
+  #send.loading::before { animation: none; }
+}

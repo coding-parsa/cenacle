@@ -25,6 +25,15 @@ settings panel. Plain ES modules, no build step.
   finished cards collapse into a "history" toggle (counts of failed/
   blocked stay in its label). Each card also shows, small, the exact
   models that ran in order, comma-separated.
+- Responsive (docs/specs/responsive-ui.md): ≥901px the board stays the
+  permanent sidebar. ≤900px it becomes a right-hand drawer (toggle in
+  the header, badge = active-card count, red/"!" when failed/blocked
+  history waits, close via toggle/close/scrim/Escape; choosing a bot or
+  session closes it; resizing up clears it). Shell is 100dvh with
+  safe-area padding; ≤640px controls stack and bot tabs scroll
+  horizontally; ≤900px fields are ≥16px (no iOS focus zoom); coarse
+  pointers get ≥40px targets.
 
 ## Decisions
 - the board is a permanent sidebar, never a toggle — because: the director work must always be visible without a click (2026-12-11)
+- ≤900px the board is a drawer instead — because: a permanent sidebar cannot coexist with a usable chat on a phone; the header badge (active count, alert state) keeps the "always visible" information without the space (2026-12-12)

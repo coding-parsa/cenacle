@@ -12,6 +12,7 @@
         <header>
           <span id="conn" class="conn" title="server-sent events connection"></span>
           <h1>PiDesk Mini</h1>
+          <button id="board-toggle" type="button" aria-expanded="false" aria-controls="board">board<span id="board-badge" class="board-badge" hidden></span></button>
           <span id="stats" class="stats"></span>
           <button id="settings-toggle" type="button" aria-expanded="false" aria-controls="settings">settings</button>
           <button id="new-session" type="button" title="Start a fresh session (the old one stays on disk)">new</button>
@@ -60,8 +61,12 @@
           </div>
         </form>
       </div>
+      <div id="board-scrim" class="board-scrim" hidden></div>
       <aside id="board" class="board" aria-label="task board">
-        <h2>Board</h2>
+        <div class="board-top">
+          <h2>Board</h2>
+          <button id="board-close" class="board-close" type="button">close</button>
+        </div>
         <p class="hint">Cards are created by the director from chat — watch them here.</p>
         <ul id="board-list"></ul>
         <h2 class="sessions-heading" id="sessions-heading">Sessions</h2>
