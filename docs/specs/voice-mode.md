@@ -38,6 +38,9 @@ stripped from the draft.
 Persian ASR (Google fa-IR) hears "cenacle" as «سنک» in practice (owner
 prod report 2026-12-12), so سنک is a first-class bank token alongside
 سناکل; fuzzy matching (joined/split/one-letter-off) remains as fallback.
+English ASR likewise hears "cynical" (owner report) — also first-class
+(`hey cynical` / `end cynical` / `ok cynical` / `cancel cynical`), since
+it is edit-distance 4 from "cenacle" and fuzzy could never rescue it.
 
 ## State machine (client-side, `src/web/voice.js` VoiceSession)
 

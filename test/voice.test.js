@@ -53,6 +53,19 @@ test("detectCommand hears «سنک» — what Persian ASR actually emits for cen
   assert.equal(detectCommand("هی سینک").command, "start"); // سینک is within edit distance 1 of سنک — intentional rescue
 });
 
+test("detectCommand hears «cynical» — what English ASR emits for cenacle (owner prod report)", () => {
+  assert.equal(detectCommand("hey cynical").command, "start");
+  assert.equal(detectCommand("hey cynical do the thing").command, "start");
+  assert.equal(detectCommand("end cynical").command, "end");
+  assert.equal(detectCommand("ok cynical").command, "confirm");
+  assert.equal(detectCommand("cancel cynical").command, "cancel");
+  const f = fakeSession();
+  f.session.enable("en");
+  f.session.hear({ text: "hey cynical do it", final: true });
+  assert.equal(f.session.state, "recording");
+  assert.equal(f.session.draft, "do it");
+});
+
 test("session wakes on «هی سنک» and strips it from the draft", () => {
   const f = fakeSession();
   f.session.enable("fa");
