@@ -163,7 +163,10 @@ document.getElementById("choice-steer").addEventListener("click", () => settleCh
 document.getElementById("choice-followup").addEventListener("click", () => settleChoice("prompt"));
 document.getElementById("choice-cancel").addEventListener("click", () => settleChoice(null));
 queueChoice.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") settleChoice(null);
+  if (event.key === "Escape") {
+    settleChoice(null);
+    event.stopPropagation(); // the drawer behind must not also close
+  }
 });
 
 composer.addEventListener("submit", (event) => {
@@ -404,14 +407,37 @@ boardToggle.addEventListener("click", () => {
 });
 boardCloseBtn.addEventListener("click", () => setBoardOpen(false, { focusToggle: true }));
 boardScrim.addEventListener("click", () => setBoardOpen(false));
+// A modal above the drawer (worker activity, queue choice) owns Escape and
+// Tab while it is open — the drawer must not close or steal focus under it.
+const modalAboveDrawerOpen = () => !cardActivityDialog.hidden || !queueChoice.hidden;
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && document.body.classList.contains("board-open")) {
+  if (event.key === "Escape" && document.body.classList.contains("board-open") && !modalAboveDrawerOpen()) {
     setBoardOpen(false, { focusToggle: true });
   }
+  if (event.key !== "Tab" || !document.body.classList.contains("board-open") || modalAboveDrawerOpen()) return;
+  const drawerFocusables = [...document.querySelectorAll('#board button, #board select, #board input, #board [tabindex="0"]')].filter(
+    (node) => !node.hidden && !node.disabled && node.getClientRects().length > 0,
+  );
+  if (!drawerFocusables.length) return;
+  const first = drawerFocusables[0];
+  const last = drawerFocusables[drawerFocusables.length - 1];
+  if (!document.getElementById("board").contains(document.activeElement)) {
+    first.focus({ preventScroll: true });
+    event.preventDefault();
+  } else if (event.shiftKey && document.activeElement === first) {
+    last.focus({ preventScroll: true });
+    event.preventDefault();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    first.focus({ preventScroll: true });
+    event.preventDefault();
+  }
 });
-window.matchMedia("(min-width: 901px)").addEventListener?.("change", (event) => {
+const wideQuery = window.matchMedia("(min-width: 901px)");
+const onWide = (event) => {
   if (event.matches) setBoardOpen(false);
-});
+};
+if (wideQuery.addEventListener) wideQuery.addEventListener("change", onWide);
+else wideQuery.addListener?.(onWide);
 
 function paintCardRow(card) {
   const row = el("li", `card ${card.status}`);
@@ -473,12 +499,15 @@ async function loadBoard() {
   const { active, history } = partitionCards(rows);
   // Mobile drawer badge: active count, red when a failed/blocked card waits
   // in history ("!" when nothing is active but history needs attention).
-  const hasAlert = history.some((c) => c.status === "failed" || c.status === "blocked");
-  boardBadge.hidden = active.length === 0 && !hasAlert;
-  boardBadge.textContent = active.length ? String(active.length) : "!";
+  // Counts ALL cards, not the filtered view — a board filter must never
+  // make the badge understate work that is still running.
+  const activeCount = allCards.filter((c) => c.status === "queued" || c.status === "running" || c.status === "review").length;
+  const hasAlert = allCards.some((c) => c.status === "failed" || c.status === "blocked");
+  boardBadge.hidden = activeCount === 0 && !hasAlert;
+  boardBadge.textContent = activeCount ? String(activeCount) : "!";
   boardBadge.classList.toggle("has-alert", hasAlert);
   boardToggle.classList.toggle("has-alert", hasAlert);
-  boardToggle.title = `${active.length} active card${active.length === 1 ? "" : "s"}${hasAlert ? " · has failed/blocked history" : ""}`;
+  boardToggle.title = `${activeCount} active card${activeCount === 1 ? "" : "s"}${hasAlert ? " · has failed/blocked history" : ""}`;
   boardList.replaceChildren();
   if (!rows.length) {
     boardList.append(el("li", "card-empty", "no cards yet"));
@@ -610,9 +639,18 @@ document.getElementById("card-activity-close").addEventListener("click", closeCa
 cardActivityDialog.addEventListener("click", (event) => {
   if (event.target === cardActivityDialog) closeCardActivity();
 });
-document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && openCardId) closeCardActivity();
-});
+// Capture phase: runs before the drawer Escape handler (bubble) so one
+// Escape closes only this dialog, never the drawer underneath it.
+document.addEventListener(
+  "keydown",
+  (event) => {
+    if (event.key === "Escape" && openCardId) {
+      closeCardActivity();
+      event.stopPropagation();
+    }
+  },
+  true,
+);
 
 let currentBotId = null;
 let currentBotSessionFile = null;

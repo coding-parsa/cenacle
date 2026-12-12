@@ -32,6 +32,26 @@ test("board is a drawer at <=900px, toggled from the header", () => {
   assert.match(app, /matchMedia\("\(min-width: 901px\)"\)/); // resize past the band closes the drawer
 });
 
+test("attack pass: badge counts all cards, not the filtered view", () => {
+  // filtering the board by bot must not understate the header badge
+  assert.match(app, /allCards\.filter\(\(c\) => c\.status === "queued"/);
+  assert.match(app, /allCards\.some\(\(c\) => c\.status === "failed"/);
+});
+
+test("attack pass: Escape closes only the topmost layer; drawer traps Tab", () => {
+  assert.match(app, /!cardActivityDialog\.hidden/); // drawer Escape yields to a modal above it
+  assert.match(app, /drawerFocusables/);
+  assert.match(app, /setBoardOpen\(false, \{ focusToggle: true \}\)/);
+});
+
+test("attack pass: model dropdown opens upward on short screens; long tokens wrap", () => {
+  assert.match(css, /@media \(max-height: 560px\) \{[^}]*#model-list \{ top: auto; bottom: calc\(100% \+ 4px\);/s);
+  for (const sel of [".card-scope", ".card-branch", ".card-fail", ".session-row"]) {
+    assert.match(css, new RegExp(`${sel.replace(".", "\\.")} \\{[^}]*overflow-wrap:\\s*anywhere`), `${sel} must wrap long tokens`);
+  }
+  assert.match(css, /\.main-col > \* \{ min-width: 0; \}/); // no min-content chain can widen the column
+});
+
 test("small screens stack controls and keep targets tappable", () => {
   assert.match(css, /@media \(max-width: 640px\)/);
   assert.match(css, /@media \(max-width: 420px\)/);
