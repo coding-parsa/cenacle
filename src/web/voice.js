@@ -328,7 +328,7 @@ export class MessageNavigator {
 
 const TEXTS = {
   fa: {
-    nothing: "چیزی نشنیدم. بعد از گفتن «هی سنک» حرف بزن.",
+    nothing: "چیزی نشنیدم. دوباره بگو.",
     cancelled: "لغو شد.",
     notSent: "ارسال نشد.",
     sent: "ارسال شد.",
@@ -349,6 +349,15 @@ const TEXTS = {
 // readback the user just says بله/yes to send or نه/no to re-record.
 const YES_TOKENS = new Set(["بله", "آره", "اره", "درسته", "اوکی", "yes", "yeah", "yep", "ok", "okay", "correct", "right"]);
 const NO_TOKENS = new Set(["نه", "خیر", "no", "nope"]);
+
+/** Is this transcript just the mic hearing our own TTS? Used to ignore
+ *  speaker echo while speaking, so barge-in only fires on real speech. */
+function isEchoOf(text, caption) {
+  const heard = normalizeSpeech(text);
+  const spoken = normalizeSpeech(caption || "");
+  if (!heard || !spoken) return false;
+  return spoken.includes(heard) || heard.includes(spoken);
+}
 
 /** Earliest yes/no token in an utterance (confirm state only consults it). */
 export function detectAnswer(text) {
@@ -394,6 +403,7 @@ export class VoiceSession {
     this.interim = "";
     this.lastDraft = "";
     this.pendingReply = null;
+    this.speakingText = "";
     this.token = 0;
     this.silenceH = null;
     this.confirmH = null;
@@ -416,8 +426,10 @@ export class VoiceSession {
   }
   #speak(text, after) {
     const token = ++this.token;
+    this.speakingText = text;
     this.speakCb(text, () => {
       if (token !== this.token || this.state === "off") return;
+      this.speakingText = "";
       after?.();
     });
   }
@@ -430,7 +442,9 @@ export class VoiceSession {
 
   enable(lang) {
     if (lang) this.lang = lang === "en" ? "en" : "fa";
-    this.#setState("idle");
+    // No wake word in the loop (owner redesign): enabling opens the mic
+    // and recording starts immediately; silence ends it.
+    this.#enterRecording("");
   }
   setLang(lang) {
     this.lang = lang === "en" ? "en" : "fa";
@@ -447,6 +461,9 @@ export class VoiceSession {
 
   #armSilence() {
     this.#clearSilence();
+    // Empty recording never arms: an idle mic must wait quietly, not nag
+    // "I heard nothing" every few seconds forever.
+    if (!this.draft && !this.interim) return;
     this.silenceH = this.schedule(() => {
       this.silenceH = null;
       if (this.state === "recording") this.#finalize();
@@ -461,7 +478,7 @@ export class VoiceSession {
       this.draft = "";
       this.interim = "";
       this.#setState("speaking");
-      this.#speak(TEXTS[this.lang].notSent, () => this.#toIdle());
+      this.#speak(TEXTS[this.lang].notSent, () => this.#resumeListening());
     }, this.confirmMs);
   }
   #enterRecording(initial = "") {
@@ -472,16 +489,19 @@ export class VoiceSession {
     this.#setState("recording");
     this.#armSilence();
   }
-  #toIdle() {
+  /** Resting state is "recording" now (no wake word): after speech
+   *  finishes, flush a queued bot reply first, then open the mic again. */
+  #resumeListening() {
     this.#clearSilence();
     this.#clearConfirm();
     this.interim = "";
-    this.#setState("idle");
     if (this.pendingReply) {
       const text = this.pendingReply;
       this.pendingReply = null;
       this.speakReply(text);
+      return;
     }
+    this.#enterRecording("");
   }
   #finalize() {
     this.#clearSilence();
@@ -490,7 +510,7 @@ export class VoiceSession {
     const text = this.draft.trim();
     if (!text) {
       this.#setState("speaking");
-      this.#speak(TEXTS[this.lang].nothing, () => this.#toIdle());
+      this.#speak(TEXTS[this.lang].nothing, () => this.#resumeListening());
       return;
     }
     this.draft = text;
@@ -511,7 +531,7 @@ export class VoiceSession {
     this.interim = "";
     if (text) this.sendCb(text);
     this.#setState("speaking");
-    this.#speak(TEXTS[this.lang].sent, () => this.#toIdle());
+    this.#speak(TEXTS[this.lang].sent, () => this.#resumeListening());
   }
   /** «نه/no»: throw the draft away, prompt, and record again from scratch. */
   #reRecord() {
@@ -532,7 +552,7 @@ export class VoiceSession {
     this.draft = "";
     this.interim = "";
     this.#setState("speaking");
-    this.#speak(TEXTS[this.lang].cancelled, () => this.#toIdle());
+    this.#speak(TEXTS[this.lang].cancelled, () => this.#resumeListening());
   }
 
   /** A finished bot reply to read aloud. Queued while the user is busy
@@ -540,12 +560,9 @@ export class VoiceSession {
   speakReply(text) {
     const t = String(text || "").trim();
     if (!t || this.state === "off") return false;
-    if (this.state === "idle") {
-      this.#setState("speaking");
-      this.#speak(t, () => this.#toIdle());
-    } else if (this.state === "speaking") {
+    if (this.state === "speaking") {
       this.#stopSpeaking();
-      this.#speak(t, () => this.#toIdle());
+      this.#speak(t, () => this.#resumeListening());
     } else {
       this.pendingReply = t;
     }
@@ -573,7 +590,7 @@ export class VoiceSession {
   stopSpeakingNow() {
     if (this.state === "speaking") {
       this.#stopSpeaking();
-      this.#toIdle();
+      this.#resumeListening();
     } else if (this.state === "readback") {
       this.#stopSpeaking();
       this.#setState("confirm");
@@ -583,7 +600,7 @@ export class VoiceSession {
 
   /** Manual send of the retained draft (after a confirm timeout). */
   sendFromDraft() {
-    if (this.state === "recording" || this.state === "readback" || this.state === "speaking" || this.state === "off") return false;
+    if (this.state === "readback" || this.state === "speaking" || this.state === "off") return false;
     const text = (this.draft || this.lastDraft || "").trim();
     if (!text) return false;
     this.draft = text;
@@ -598,7 +615,7 @@ export class VoiceSession {
     this.interim = "";
     if (this.state === "confirm") {
       this.#clearConfirm();
-      this.#setState("idle");
+      this.#resumeListening();
     } else {
       this.#emit();
     }
@@ -624,15 +641,6 @@ export class VoiceSession {
     if (this.state === "recording") this.interim = raw;
 
     switch (this.state) {
-      case "idle":
-        if (det?.command === "start") this.#enterRecording(after);
-        else {
-          // Diagnostic: surface what the mic hears while waiting for the
-          // wake phrase, so "it hears nothing" vs "it hears X" is visible.
-          this.interim = raw;
-          this.#emit();
-        }
-        return;
       case "recording":
         // Commands act on interim results too: waiting for the final made
         // the end word feel dead (owner prod report). A following final
@@ -645,27 +653,24 @@ export class VoiceSession {
           // word — the readback + yes/no always happens (new loop).
           this.draft = joinSpace(this.draft, split?.before || "");
           this.#finalize();
-        } else if (det.command === "start") {
-          this.#enterRecording(after);
         } else if (det.command === "cancel") {
           this.#cancelFlow();
         } else {
+          // No wake word anymore: a start phrase mid-dictation is just
+          // more dictation.
           this.draft = joinSpace(this.draft, raw);
           this.interim = "";
           this.#armSilence();
           this.#emit();
         }
         return;
-      case "readback":
+      case "readback": {
+        if (isEchoOf(raw, this.speakingText)) return; // mic hearing our own TTS
         if (ans?.answer === "yes") {
           this.#stopSpeaking();
           this.#doSend();
         } else if (ans?.answer === "no") {
           this.#reRecord();
-        } else if (det?.command === "start") {
-          this.#stopSpeaking();
-          this.pendingReply = null;
-          this.#enterRecording(after);
         } else if (det?.command === "cancel") {
           this.#cancelFlow();
         } else if (det?.command === "confirm") {
@@ -673,16 +678,20 @@ export class VoiceSession {
           // make the user repeat themselves into the confirm window.
           this.#stopSpeaking();
           this.#doSend();
+        } else if (final) {
+          // Talking over the readback with new speech: fresh recording
+          // (a leftover wake phrase is stripped when present).
+          this.#stopSpeaking();
+          this.pendingReply = null;
+          this.#enterRecording(det?.command === "start" && split ? after : raw);
         }
         return;
+      }
       case "confirm":
         if (det?.command === "confirm" || ans?.answer === "yes") this.#doSend();
         else if (ans?.answer === "no") this.#reRecord();
         else if (det?.command === "cancel") this.#cancelFlow();
-        else if (det?.command === "start") {
-          this.pendingReply = null;
-          this.#enterRecording(after);
-        } else if (det?.command === "end") {
+        else if (det?.command === "end") {
           this.#clearConfirm();
           this.#setState("readback");
           this.#speak(`${TEXTS[this.lang].question} ${this.draft}`, () => {
@@ -693,10 +702,12 @@ export class VoiceSession {
         }
         return;
       case "speaking":
-        if (det?.command === "start") {
+        // Barge-in without a wake word: any final that is not an echo of
+        // our own speech starts a fresh recording over the bot's voice.
+        if (final && !isEchoOf(raw, this.speakingText)) {
           this.#stopSpeaking();
           this.pendingReply = null;
-          this.#enterRecording(after);
+          this.#enterRecording(det?.command === "start" && split ? after : raw);
         }
         return;
       default:

@@ -24,12 +24,16 @@ Decisions (owner, 2026-12-12):
 
 ## Loop (redesigned by owner, 2026-12-12 — simpler than the first draft)
 
-Wake word → recording → **a few seconds of silence ends it** (the end
-word remains as an instant shortcut) → readback speaks «درست شنیدم؟» +
-the draft → **بله/yes sends, نه/no discards and re-prompts «از اول بگو»**
-and records again. Wake word also re-records from readback/confirm;
-answers spoken during readback act immediately. Defaults: silence 4s,
-confirm window 10s (timeout keeps the draft for one-tap send).
+**No wake word** (owner redesign 2026-12-12, second iteration):
+enabling voice opens the mic and recording starts immediately →
+**a few seconds of silence ends it** (the end word remains as an
+instant shortcut) → readback speaks «درست شنیدم؟» + the draft →
+**بله/yes sends, نه/no discards and re-prompts «از اول بگو»** and
+records again. After sending/cancelling/answering, the loop returns
+straight to recording. Talking over readback or bot speech barges in
+with fresh speech (echoes of our own TTS are ignored). Defaults:
+silence 4s (armed only once speech starts — an untouched mic waits
+quietly), confirm window 10s (timeout keeps the draft for one-tap send).
 
 ## Пhrases (matched in both languages regardless of UI language)
 
@@ -53,8 +57,8 @@ it is edit-distance 4 from "cenacle" and fuzzy could never rescue it.
 
 ## State machine (client-side, `src/web/voice.js` VoiceSession)
 
-`off → idle` (wake listening) `→ recording` (draft accumulates finals;
-silence ≥6s also ends it) `→ readback` (TTS speaks the draft) `→ confirm`
+`off → recording` on enable (draft accumulates finals; silence ends it)
+`→ readback` (TTS asks + speaks the draft) `→ confirm`
 (10s window: confirm→send, start→re-record, cancel→discard, end→re-read,
 timeout→discard but keep the draft on screen for one-tap send).
 While the bot's reply is being spoken (`speaking`), the start phrase is

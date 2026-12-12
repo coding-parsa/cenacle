@@ -63,16 +63,17 @@ test("detectCommand hears «cynical» — what English ASR emits for cenacle (ow
   assert.equal(detectCommand("cancel cynical").command, "cancel");
   const f = fakeSession();
   f.session.enable("en");
-  f.session.hear({ text: "hey cynical do it", final: true });
-  assert.equal(f.session.state, "recording");
+  assert.equal(f.session.state, "recording"); // no wake word in the loop anymore
+  f.session.hear({ text: "do it", final: true });
   assert.equal(f.session.draft, "do it");
 });
 
-test("session wakes on «هی سنک» and strips it from the draft", () => {
+test("enable starts recording immediately — no wake word in the loop (owner redesign)", () => {
   const f = fakeSession();
   f.session.enable("fa");
-  f.session.hear({ text: "هی سنک سلام دنیا", final: true });
   assert.equal(f.session.state, "recording");
+  assert.equal(f.session.draft, "");
+  f.session.hear({ text: "سلام دنیا", final: true });
   assert.equal(f.session.draft, "سلام دنیا");
 });
 
@@ -112,7 +113,7 @@ test("stripForSpeech also drops an unclosed code fence to end of text", () => {
 test("interim end phrase finalizes recording immediately (smooth loop, owner report)", () => {
   const f = fakeSession();
   f.session.enable("en");
-  f.session.hear({ text: "hey cenacle some words", final: true });
+  f.session.hear({ text: "some words", final: true });
   f.session.hear({ text: "end cenacle", final: false });
   assert.equal(f.session.state, "readback");
   assert.equal(f.calls.at(-1).text, "Did I hear that right? some words");
@@ -125,7 +126,7 @@ test("«سنکل» is a first-class token (what fa ASR emits now, owner prod rep
   assert.equal(detectCommand("لغو سنکل").command, "cancel");
   const f = fakeSession();
   f.session.enable("fa");
-  f.session.hear({ text: "هی سنکل سلام دنیا", final: true });
+  f.session.hear({ text: "سلام دنیا", final: true });
   assert.equal(f.session.state, "recording");
   assert.equal(f.session.draft, "سلام دنیا");
   f.session.hear({ text: "تمام سنکل", final: false });
@@ -136,7 +137,7 @@ test("«سنکل» is a first-class token (what fa ASR emits now, owner prod rep
 test("confirm spoken during readback sends immediately (no lost words)", () => {
   const f = fakeSession();
   f.session.enable("fa");
-  f.session.hear({ text: "هی سنک متن صوتی", final: true });
+  f.session.hear({ text: "متن صوتی", final: true });
   f.session.hear({ text: "تمام سنک", final: true });
   assert.equal(f.session.state, "readback");
   f.session.hear({ text: "تأیید سنک", final: false }); // before TTS finishes
@@ -146,7 +147,7 @@ test("confirm spoken during readback sends immediately (no lost words)", () => {
 test("confirm word while recording now just ends it (new loop always reviews)", () => {
   const f = fakeSession();
   f.session.enable("en");
-  f.session.hear({ text: "hey cenacle my draft", final: true });
+  f.session.hear({ text: "my draft", final: true });
   f.session.hear({ text: "ok cenacle", final: true });
   assert.deepEqual(f.sent, []);
   assert.equal(f.session.state, "readback");
@@ -227,11 +228,11 @@ test("detectAnswer recognizes fa/en yes/no tokens anywhere in the utterance", ()
   assert.equal(detectAnswer(""), null);
 });
 
-test("full walk (new loop): wake → dictate → silence ends → readback asks → بله sends", () => {
+test("full walk (new loop): enable records → silence ends → readback asks → بله sends → records again", () => {
   const f = fakeSession();
   f.session.enable("fa");
-  assert.equal(f.session.state, "idle");
-  f.session.hear({ text: "هی سنکل مشکل ورود را درست کن", final: true });
+  assert.equal(f.session.state, "recording");
+  f.session.hear({ text: "مشکل ورود را درست کن", final: true });
   assert.equal(f.session.state, "recording");
   assert.equal(f.session.draft, "مشکل ورود را درست کن");
   f.fireTimers(); // a few seconds of silence end the recording
@@ -243,13 +244,13 @@ test("full walk (new loop): wake → dictate → silence ends → readback asks 
   assert.deepEqual(f.sent, ["مشکل ورود را درست کن"]);
   assert.equal(f.calls.at(-1).text, "ارسال شد.");
   f.endLastSpeech();
-  assert.equal(f.session.state, "idle");
+  assert.equal(f.session.state, "recording"); // straight back to listening, no wake word
 });
 
 test("«نه» after readback discards and re-records from the prompt", () => {
   const f = fakeSession();
   f.session.enable("fa");
-  f.session.hear({ text: "هی سنک متن اشتباه", final: true });
+  f.session.hear({ text: "متن اشتباه", final: true });
   f.session.hear({ text: "تمام سنک", final: true });
   assert.equal(f.session.state, "readback");
   f.endLastSpeech();
@@ -265,7 +266,7 @@ test("«نه» after readback discards and re-records from the prompt", () => {
 test("yes spoken during readback sends immediately", () => {
   const f = fakeSession();
   f.session.enable("en");
-  f.session.hear({ text: "hey cenacle ship it", final: true });
+  f.session.hear({ text: "ship it", final: true });
   f.session.hear({ text: "end cenacle", final: true });
   assert.equal(f.session.state, "readback");
   f.session.hear({ text: "yes", final: false });
@@ -275,7 +276,7 @@ test("yes spoken during readback sends immediately", () => {
 test("cancel in confirm discards and speaks cancelled, nothing sent", () => {
   const f = fakeSession();
   f.session.enable("en");
-  f.session.hear({ text: "hey cenacle draft text", final: true });
+  f.session.hear({ text: "draft text", final: true });
   f.session.hear({ text: "end cenacle", final: true });
   f.endLastSpeech();
   assert.equal(f.session.state, "confirm");
@@ -283,20 +284,20 @@ test("cancel in confirm discards and speaks cancelled, nothing sent", () => {
   assert.deepEqual(f.sent, []);
   assert.equal(f.calls.at(-1).text, "Cancelled.");
   f.endLastSpeech();
-  assert.equal(f.session.state, "idle");
+  assert.equal(f.session.state, "recording");
 });
 
 test("confirm timeout keeps the draft for manual send", () => {
   const f = fakeSession();
   f.session.enable("fa");
-  f.session.hear({ text: "هی سناکل سلام", final: true });
+  f.session.hear({ text: "سلام", final: true });
   f.session.hear({ text: "تمام سناکل", final: true });
   f.endLastSpeech();
   assert.equal(f.session.state, "confirm");
   f.fireTimers();
   assert.equal(f.calls.at(-1).text, "ارسال نشد.");
   f.endLastSpeech();
-  assert.equal(f.session.state, "idle");
+  assert.equal(f.session.state, "recording"); // back to listening right away
   assert.equal(f.session.lastDraft, "سلام");
   assert.equal(f.session.sendFromDraft(), true);
   assert.deepEqual(f.sent, ["سلام"]);
@@ -305,52 +306,71 @@ test("confirm timeout keeps the draft for manual send", () => {
 test("silence ends recording like the end phrase", () => {
   const f = fakeSession();
   f.session.enable("fa");
-  f.session.hear({ text: "هی سناکل سلام دنیا", final: true });
+  f.session.hear({ text: "سلام دنیا", final: true });
   assert.equal(f.session.state, "recording");
   f.fireTimers();
   assert.equal(f.session.state, "readback");
   assert.equal(f.calls.at(-1).text, "درست شنیدم؟ سلام دنیا");
 });
 
-test("empty recording speaks the nothing-heard hint and returns to idle", () => {
+test("empty recording speaks the nothing-heard hint and resumes listening", () => {
   const f = fakeSession();
   f.session.enable("en");
-  f.session.hear({ text: "hey cenacle", final: true });
   f.session.hear({ text: "end cenacle", final: true });
   assert.match(f.calls.at(-1).text, /didn't hear/i);
   f.endLastSpeech();
-  assert.equal(f.session.state, "idle");
+  assert.equal(f.session.state, "recording");
 });
 
-test("barge-in: wake phrase during bot speech stops TTS and records", () => {
+test("barge-in: speaking over readback starts fresh; echo of the readback is ignored", () => {
   const f = fakeSession();
   f.session.enable("fa");
-  assert.equal(f.session.speakReply("پاسخ طولانی بات"), true);
-  assert.equal(f.session.state, "speaking");
-  f.session.hear({ text: "هی سناکل صبر کن", final: true });
+  f.session.hear({ text: "متن اول", final: true });
+  f.session.hear({ text: "تمام سنک", final: true });
+  assert.equal(f.session.state, "readback");
+  f.session.hear({ text: "متن اول", final: true }); // mic echoing the TTS itself
+  assert.equal(f.session.state, "readback");
+  f.session.hear({ text: "صبر کن پیام جدید", final: true }); // the user, over the bot
   assert.ok(f.calls.some((c) => c.stopped), "TTS must be stopped");
   assert.equal(f.session.state, "recording");
-  assert.equal(f.session.draft, "صبر کن");
+  assert.equal(f.session.draft, "صبر کن پیام جدید");
 });
 
-test("a bot reply arriving mid-recording is queued and spoken after we go idle", () => {
+test("barge-in while the bot reply is speaking: fresh speech wins, echo is ignored", () => {
+  const f = fakeSession();
+  f.session.enable("fa");
+  f.session.hear({ text: "سوال اول", final: true });
+  f.session.hear({ text: "تمام سنک", final: true });
+  f.endLastSpeech();
+  f.session.hear({ text: "بله", final: true }); // sent; ack is speaking now
+  assert.equal(f.session.state, "speaking");
+  f.session.hear({ text: "ارسال شد", final: true }); // echo of the ack
+  assert.equal(f.session.state, "speaking");
+  f.session.hear({ text: "پیام بعدی", final: true });
+  assert.equal(f.session.state, "recording");
+  assert.equal(f.session.draft, "پیام بعدی");
+});
+
+test("a bot reply arriving mid-recording is queued and spoken when speech frees up", () => {
   const f = fakeSession();
   f.session.enable("en");
-  f.session.hear({ text: "hey cenacle my question", final: true });
+  f.session.hear({ text: "my question", final: true });
   f.session.speakReply("the answer");
   assert.equal(f.session.state, "recording");
   assert.ok(!f.calls.some((c) => c.text === "the answer"));
   f.session.hear({ text: "end cenacle", final: true }); // readback of draft
   f.endLastSpeech(); // -> confirm
   f.fireTimers(); // timeout -> notSent speech
-  f.endLastSpeech(); // ack done -> idle -> pending reply speaks
+  f.endLastSpeech(); // ack done -> pending reply speaks next
   assert.ok(f.calls.some((c) => c.text === "the answer"));
+  f.endLastSpeech(); // reply done -> listening again
+  assert.equal(f.session.state, "recording");
 });
 
 test("speakNow is refused while recording, works from confirm and returns there", () => {
   const f = fakeSession();
   f.session.enable("en");
-  f.session.hear({ text: "hey cenacle q", final: true });
+  f.session.hear({ text: "q", final: true });
   assert.equal(f.session.speakNow("repeat this"), false);
   f.session.hear({ text: "end cenacle", final: true });
   f.endLastSpeech();
@@ -360,15 +380,15 @@ test("speakNow is refused while recording, works from confirm and returns there"
   assert.equal(f.session.state, "confirm"); // back to confirm after manual speak
 });
 
-test("idle hearing is surfaced as a diagnostic preview (mic alive, unmatched)", () => {
+test("recording interim preview is surfaced live (mic-alive diagnostic)", () => {
   const f = fakeSession();
   f.session.enable("fa");
+  assert.equal(f.session.state, "recording");
   f.session.hear({ text: "هی سنا", final: false });
-  assert.equal(f.session.state, "idle");
+  assert.equal(f.session.state, "recording");
   assert.equal(f.states.at(-1).interim, "هی سنا");
   f.session.hear({ text: "سلام دنیا", final: true });
-  assert.equal(f.session.state, "idle");
-  assert.equal(f.states.at(-1).interim, "سلام دنیا");
+  assert.equal(f.session.draft, "سلام دنیا");
 });
 
 // ---- ChunkSpeaker: chunked speaking that can never hang ----
@@ -451,7 +471,7 @@ test("ChunkSpeaker: a throwing speakUtterance advances instead of hanging", () =
 test("disable from any state stops timers and speech and ignores hearing", () => {
   const f = fakeSession();
   f.session.enable("fa");
-  f.session.hear({ text: "هی سناکل سلام", final: true });
+  f.session.hear({ text: "سلام", final: true });
   f.session.disable();
   assert.equal(f.session.state, "off");
   f.session.hear({ text: "hey cenacle again", final: true });
