@@ -887,24 +887,30 @@ async function openBot(bot) {
 
 // Compact, don't restart: the conversation continues in place with its
 // context summarized down to a few thousand tokens (same session file).
-document.getElementById("bot-compact").addEventListener("click", async () => {
+const botCompactBtn = document.getElementById("bot-compact");
+botCompactBtn.addEventListener("click", async () => {
   const id = currentBotId;
   if (!id) return;
   if (!window.confirm("Compact this conversation? It will be summarized in place and continue — not started from zero.")) return;
   botViewGeneration += 1; // invalidate any in-flight transcript paint
-  const res = await fetch(`/api/bots/${encodeURIComponent(id)}/sessions/compact`, { method: "POST" }).catch(() => null);
-  if (currentBotId !== id) return;
-  if (!res || !res.ok) {
-    await loadBotTranscript(); // e.g. 409 busy or a failed compact (its warning notice is in the transcript)
-    return;
+  botCompactBtn.disabled = true; // one compaction at a time: no double-click duplicates
+  try {
+    const res = await fetch(`/api/bots/${encodeURIComponent(id)}/sessions/compact`, { method: "POST" }).catch(() => null);
+    if (currentBotId !== id) return;
+    if (!res || !res.ok) {
+      await loadBotTranscript(); // e.g. 409 busy or a failed compact (its warning notice is in the transcript)
+      return;
+    }
+    const data = await res.json().catch(() => null);
+    if (data) paintBotMessages(data.messages || []);
+    // A transcript poll that started before the compaction can still land
+    // after this paint; a fresh sequenced read wins by seq.
+    await loadBotTranscript();
+    await loadBotSessions(true);
+    document.getElementById("bot-main-input").focus();
+  } finally {
+    botCompactBtn.disabled = false;
   }
-  const data = await res.json().catch(() => null);
-  if (data) paintBotMessages(data.messages || []);
-  // A transcript poll that started before the compaction can still land
-  // after this paint; a fresh sequenced read wins by seq.
-  await loadBotTranscript();
-  await loadBotSessions(true);
-  document.getElementById("bot-main-input").focus();
 });
 
 document.getElementById("bot-main-form").addEventListener("submit", async (event) => {

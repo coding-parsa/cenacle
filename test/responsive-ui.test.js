@@ -60,6 +60,11 @@ test("every 'new' button compacts in place (bot view and main header alike)", ()
   assert.match(css, /\.bot-tabs \{ flex: 1 1 0%/); // basis 0: tabs shrink/scroll instead of wrapping the button to its own row
 });
 
+test("bot compact button disables itself while a compaction is in flight", () => {
+  assert.match(app, /botCompactBtn\.disabled = true/);
+  assert.match(app, /botCompactBtn\.disabled = false/);
+});
+
 test("small screens stack controls and keep targets tappable", () => {
   assert.match(css, /@media \(max-width: 640px\)/);
   assert.match(css, /@media \(max-width: 420px\)/);
