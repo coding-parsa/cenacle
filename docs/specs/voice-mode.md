@@ -22,6 +22,15 @@ Decisions (owner, 2026-12-12):
 - Active in both views (general + any bot tab), scoped to the current
   view's conversation.
 
+## Loop (redesigned by owner, 2026-12-12 — simpler than the first draft)
+
+Wake word → recording → **a few seconds of silence ends it** (the end
+word remains as an instant shortcut) → readback speaks «درست شنیدم؟» +
+the draft → **بله/yes sends, نه/no discards and re-prompts «از اول بگو»**
+and records again. Wake word also re-records from readback/confirm;
+answers spoken during readback act immediately. Defaults: silence 4s,
+confirm window 10s (timeout keeps the draft for one-tap send).
+
 ## Пhrases (matched in both languages regardless of UI language)
 
 Normalization first (lowercase, Arabic ي/ك/ة→ی/ک/ه, ZWNJ/diacritics/

@@ -825,17 +825,17 @@ let navBot = new MessageNavigator();
 const VOICE_STATE_TEXT = {
   fa: {
     idle: "در حال شنیدن… «هی سناکل» بگو",
-    recording: "در حال ضبط… «تمام سناکل» برای پایان",
+    recording: "در حال ضبط… چند ثانیه سکوت یعنی پایان",
     readback: "خواندن متن شما…",
-    confirm: "تأیید؟ «تأیید سناکل»",
+    confirm: "درست شنیدم؟ «بله» یا «نه» بگو",
     speaking: "در حال صحبت…",
     off: "",
   },
   en: {
     idle: "Listening… say “hey cenacle”",
-    recording: "Recording… say “end cenacle” to finish",
+    recording: "Recording… a few seconds of silence finishes",
     readback: "Reading your words back…",
-    confirm: "Confirm? say “ok cenacle”",
+    confirm: "Did I hear that right? Say yes or no",
     speaking: "Speaking…",
     off: "",
   },

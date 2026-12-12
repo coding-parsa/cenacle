@@ -249,18 +249,38 @@ export class MessageNavigator {
 
 const TEXTS = {
   fa: {
-    nothing: "چیزی نشنیدم. بعد از گفتن «هی سناکل» حرف بزن.",
+    nothing: "چیزی نشنیدم. بعد از گفتن «هی سنک» حرف بزن.",
     cancelled: "لغو شد.",
     notSent: "ارسال نشد.",
     sent: "ارسال شد.",
+    question: "درست شنیدم؟",
+    again: "از اول بگو.",
   },
   en: {
     nothing: "I didn't hear anything. Say hey cenacle and speak.",
     cancelled: "Cancelled.",
     notSent: "Not sent.",
     sent: "Sent.",
+    question: "Did I hear that right?",
+    again: "Say it again.",
   },
 };
+
+// The confirmation loop's answers (owner redesign 2026-12-12): after the
+// readback the user just says بله/yes to send or نه/no to re-record.
+const YES_TOKENS = new Set(["بله", "آره", "اره", "درسته", "اوکی", "yes", "yeah", "yep", "ok", "okay", "correct", "right"]);
+const NO_TOKENS = new Set(["نه", "خیر", "no", "nope"]);
+
+/** Earliest yes/no token in an utterance (confirm state only consults it). */
+export function detectAnswer(text) {
+  const norm = normalizeSpeech(text);
+  if (!norm) return null;
+  for (const tok of norm.split(" ")) {
+    if (YES_TOKENS.has(tok)) return { answer: "yes", token: tok };
+    if (NO_TOKENS.has(tok)) return { answer: "no", token: tok };
+  }
+  return null;
+}
 
 const joinSpace = (a, b) => [String(a || "").trim(), String(b || "").trim()].filter(Boolean).join(" ");
 
@@ -277,7 +297,7 @@ export class VoiceSession {
     onState = () => {},
     lang = "fa",
     confirmMs = 10_000,
-    silenceMs = 8_000,
+    silenceMs = 4_000, // a few seconds of silence ends the recording (owner redesign)
     schedule = (fn, ms) => setTimeout(fn, ms),
     unschedule = (h) => clearTimeout(h),
   } = {}) {
@@ -397,7 +417,7 @@ export class VoiceSession {
     this.draft = text;
     this.lastDraft = text;
     this.#setState("readback");
-    this.#speak(text, () => {
+    this.#speak(`${TEXTS[this.lang].question} ${text}`, () => {
       if (this.state !== "readback") return;
       this.#setState("confirm");
       this.#armConfirm();
@@ -413,6 +433,17 @@ export class VoiceSession {
     if (text) this.sendCb(text);
     this.#setState("speaking");
     this.#speak(TEXTS[this.lang].sent, () => this.#toIdle());
+  }
+  /** «نه/no»: throw the draft away, prompt, and record again from scratch. */
+  #reRecord() {
+    this.#clearSilence();
+    this.#clearConfirm();
+    this.#stopSpeaking();
+    this.lastDraft = this.draft || this.lastDraft;
+    this.draft = "";
+    this.interim = "";
+    this.#setState("speaking");
+    this.#speak(TEXTS[this.lang].again, () => this.#enterRecording(""));
   }
   #cancelFlow() {
     this.#clearSilence();
@@ -500,6 +531,7 @@ export class VoiceSession {
     const raw = String(text ?? "");
     if (!raw.trim()) return;
     const det = detectCommand(raw);
+    const ans = detectAnswer(raw);
     const split = det ? splitCommand(raw, det.command) : null;
     const after = split ? split.after.trim() : "";
 
@@ -530,9 +562,10 @@ export class VoiceSession {
           this.draft = joinSpace(this.draft, split?.before || "");
           this.#finalize();
         } else if (det.command === "confirm") {
+          // The confirm word while recording just ends it like the end
+          // word — the readback + yes/no always happens (new loop).
           this.draft = joinSpace(this.draft, split?.before || "");
-          if (this.draft.trim()) this.#doSend();
-          else this.#finalize();
+          this.#finalize();
         } else if (det.command === "start") {
           this.#enterRecording(after);
         } else if (det.command === "cancel") {
@@ -545,7 +578,12 @@ export class VoiceSession {
         }
         return;
       case "readback":
-        if (det?.command === "start") {
+        if (ans?.answer === "yes") {
+          this.#stopSpeaking();
+          this.#doSend();
+        } else if (ans?.answer === "no") {
+          this.#reRecord();
+        } else if (det?.command === "start") {
           this.#stopSpeaking();
           this.pendingReply = null;
           this.#enterRecording(after);
@@ -559,7 +597,8 @@ export class VoiceSession {
         }
         return;
       case "confirm":
-        if (det?.command === "confirm") this.#doSend();
+        if (det?.command === "confirm" || ans?.answer === "yes") this.#doSend();
+        else if (ans?.answer === "no") this.#reRecord();
         else if (det?.command === "cancel") this.#cancelFlow();
         else if (det?.command === "start") {
           this.pendingReply = null;
@@ -567,7 +606,7 @@ export class VoiceSession {
         } else if (det?.command === "end") {
           this.#clearConfirm();
           this.#setState("readback");
-          this.#speak(this.draft, () => {
+          this.#speak(`${TEXTS[this.lang].question} ${this.draft}`, () => {
             if (this.state !== "readback") return;
             this.#setState("confirm");
             this.#armConfirm();
