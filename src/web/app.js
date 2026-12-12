@@ -658,10 +658,6 @@ let botSessionSignature = "";
 let botViewGeneration = 0;
 let botsData = { general: null, bots: [] };
 let optimisticBotText = null;
-// True after "new chat" until the fresh conversation gets its first file
-// (pi creates it lazily on the first message): no listed session is the
-// active one yet, so none may be highlighted as such.
-let botFreshSession = false;
 let botTranscriptSeq = 0;
 let restoredLastBot = false;
 const LAST_BOT_KEY = "pidesk-mini:lastBotId";
@@ -791,7 +787,7 @@ async function loadBotSessions(force = false) {
   if (currentBotId !== id || generation !== botViewGeneration || !data) return;
   const sessions = data.sessions || [];
   const total = data.total ?? sessions.length;
-  const signature = `${botSessionsExpanded ? 1 : 0}:${botFreshSession ? 1 : 0}:${total}:${sessions.map((s) => `${s.file}:${s.messages}:${s.mtime}`).join("|")}`;
+  const signature = `${botSessionsExpanded ? 1 : 0}:${total}:${sessions.map((s) => `${s.file}:${s.messages}:${s.mtime}`).join("|")}`;
   if (!force && signature === botSessionSignature) return;
   botSessionSignature = signature;
   sessionList.replaceChildren();
@@ -799,7 +795,7 @@ async function loadBotSessions(force = false) {
     sessionList.append(el("li", "card-empty", "no sessions yet — send a message to start one"));
     return;
   }
-  const activeFile = currentBotSessionFile || (botFreshSession ? null : sessions[0]?.file || null);
+  const activeFile = currentBotSessionFile || sessions[0]?.file || null;
   for (const session of sessions) {
     const label = session.name || session.id || session.file;
     const when = session.mtime ? new Date(session.mtime).toLocaleString() : "";
@@ -829,7 +825,6 @@ async function loadBotSessions(force = false) {
         return;
       }
       currentBotSessionFile = session.file;
-      botFreshSession = false;
       if (switched) paintBotMessages(switched.messages || []);
       await loadBotTranscript(); // sequenced read beats any pre-switch poll still in flight
       await loadBotSessions(true);
@@ -856,7 +851,6 @@ async function loadBotSessions(force = false) {
 
 function backToGeneral() {
   closeBoardDrawer(); // chosen from the drawer list: show the chat, not the list
-  botFreshSession = false;
   currentBotId = null;
   currentBotSessionFile = null;
   botSessionSignature = "";
@@ -873,7 +867,6 @@ function backToGeneral() {
 async function openBot(bot) {
   closeBoardDrawer(); // chosen from the drawer list: show the chat, not the list
   currentBotId = bot.id;
-  botFreshSession = false;
   currentBotSessionFile = null; // default: the bot's newest conversation
   botSessionSignature = "";
   botSessionsExpanded = false;
@@ -886,28 +879,23 @@ async function openBot(bot) {
   document.getElementById("bot-main-input").focus();
 }
 
-document.getElementById("bot-new-session").addEventListener("click", async () => {
+// Compact, don't restart: the conversation continues in place with its
+// context summarized down to a few thousand tokens (same session file).
+document.getElementById("bot-compact").addEventListener("click", async () => {
   const id = currentBotId;
   if (!id) return;
-  if (!window.confirm("Start a fresh chat with this bot? The current conversation stays in its Sessions list.")) return;
-  botViewGeneration += 1; // invalidate any in-flight transcript paint from the old conversation
-  const res = await fetch(`/api/bots/${encodeURIComponent(id)}/sessions/new`, { method: "POST" }).catch(() => null);
+  if (!window.confirm("Compact this conversation? It will be summarized in place and continue — not started from zero.")) return;
+  botViewGeneration += 1; // invalidate any in-flight transcript paint
+  const res = await fetch(`/api/bots/${encodeURIComponent(id)}/sessions/compact`, { method: "POST" }).catch(() => null);
   if (currentBotId !== id) return;
   if (!res || !res.ok) {
-    await loadBotTranscript(); // e.g. 409 busy: stay on the current conversation
+    await loadBotTranscript(); // e.g. 409 busy or a failed compact (its warning notice is in the transcript)
     return;
   }
   const data = await res.json().catch(() => null);
-  if (data?.cancelled) {
-    await loadBotTranscript(); // pi stayed put: keep the current conversation
-    return;
-  }
-  currentBotSessionFile = null;
-  botFreshSession = true;
-  optimisticBotText = null;
   if (data) paintBotMessages(data.messages || []);
-  // A transcript poll that started before the reset can still land after
-  // this paint with the old snapshot; a fresh sequenced read wins by seq.
+  // A transcript poll that started before the compaction can still land
+  // after this paint; a fresh sequenced read wins by seq.
   await loadBotTranscript();
   await loadBotSessions(true);
   document.getElementById("bot-main-input").focus();
@@ -939,7 +927,6 @@ document.getElementById("bot-main-form").addEventListener("submit", async (event
       body: JSON.stringify({ message }),
     }).catch(() => null);
     await loadBotTranscript();
-    botFreshSession = false; // the send created the fresh session's file (or settled its fate)
     await loadBotSessions(true);
   } finally {
     sendBtn.disabled = false;

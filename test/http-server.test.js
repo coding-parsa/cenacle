@@ -417,30 +417,31 @@ test("bot sessions endpoints list and switch a bot's conversations", async () =>
   await server.stop();
 });
 
-test("POST /api/bots/:id/sessions/new starts a fresh bot conversation", async () => {
+test("POST /api/bots/:id/sessions/compact compacts the bot conversation in place", async () => {
   const calls = [];
   const fakeBots = {
-    async newBotSession(id) {
+    async compactBotSession(id) {
       calls.push(id);
       if (id === "busy1") throw new Error("bot alpha is busy — wait for its reply");
-      return { cancelled: false, snapshot: { status: "idle", messages: [] } };
+      return { compacted: true, snapshot: { status: "idle", messages: [{ role: "user", blocks: [{ kind: "text", text: "still here" }] }] } };
     },
   };
   const { server, url } = await makeServer(fakeService(), { bots: fakeBots });
-  const fresh = await fetch(`${url}/api/bots/b1/sessions/new`, { method: "POST" });
-  assert.equal(fresh.status, 200);
-  const body = await fresh.json();
+  const done = await fetch(`${url}/api/bots/b1/sessions/compact`, { method: "POST" });
+  assert.equal(done.status, 200);
+  const body = await done.json();
   assert.equal(body.ok, true);
-  assert.equal(body.cancelled, false);
-  assert.deepEqual(body.messages, []);
+  assert.equal(body.compacted, true);
+  assert.equal(body.messages[0].blocks[0].text, "still here"); // history survives compaction
   assert.deepEqual(calls, ["b1"]);
 
-  assert.equal((await fetch(`${url}/api/bots/busy1/sessions/new`, { method: "POST" })).status, 409);
-  assert.equal((await fetch(`${url}/api/bots/b1/sessions/new`)).status, 405);
+  assert.equal((await fetch(`${url}/api/bots/busy1/sessions/compact`, { method: "POST" })).status, 409);
+  assert.equal((await fetch(`${url}/api/bots/b1/sessions/compact`)).status, 405);
+  assert.equal((await fetch(`${url}/api/bots/b1/sessions/new`, { method: "POST" })).status, 404); // fresh-start endpoint is gone
   await server.stop();
 
   const bare = await makeServer(fakeService());
-  assert.equal((await fetch(`${bare.url}/api/bots/b1/sessions/new`, { method: "POST" })).status, 404);
+  assert.equal((await fetch(`${bare.url}/api/bots/b1/sessions/compact`, { method: "POST" })).status, 404);
   await bare.server.stop();
 });
 

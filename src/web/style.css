@@ -328,8 +328,8 @@ button:hover { border-color: var(--accent); }
 .bot-tab { border-radius: 999px; padding: 4px 12px; color: var(--dim); }
 .bot-tab:hover { color: var(--text); }
 .bot-tab.active { border-color: var(--accent); color: var(--accent); background: #1a2432; }
-.bot-new-session { flex: 0 0 auto; border-radius: 999px; padding: 4px 12px; color: var(--dim); }
-.bot-new-session:hover { color: var(--text); }
+.bot-compact { flex: 0 0 auto; border-radius: 999px; padding: 4px 12px; color: var(--dim); }
+.bot-compact:hover { color: var(--text); }
 #bot-main-send:disabled { opacity: 0.55; cursor: default; }
 #bot-view-title { color: var(--accent); overflow-wrap: anywhere; }
 .bot-main-log { flex: 1; overflow-y: auto; min-height: 0; padding: 16px 0; display: flex; flex-direction: column; gap: 14px; }

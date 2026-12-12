@@ -80,7 +80,7 @@ test("the general bot is listed synthetically, never stored, and cannot be dupli
   await assert.rejects(() => service.send("__general", "hi"), /main chat/);
   await assert.rejects(() => service.transcript("__general"), /main chat/);
   await assert.rejects(() => service.headSha("__general"), /main chat/);
-  await assert.rejects(() => service.newBotSession("__general"), /main chat/);
+  await assert.rejects(() => service.compactBotSession("__general"), /main chat/);
 
   const alpha = await service.addBot({ name: "alpha", path: path.join(root, "alpha") });
   assert.equal(service.listBots().length, 1);
@@ -122,10 +122,12 @@ class StubEngine {
     this.behavior.historyEvents = this.behavior.switchedHistory || [];
     return { cancelled: false };
   }
-  async newSession() {
-    this.newCalls = (this.newCalls || 0) + 1;
-    this.behavior.historyEvents = [];
-    return { cancelled: false };
+  async compact() {
+    this.compactCalls = (this.compactCalls || 0) + 1;
+    if (this.behavior.compactThrows) throw new Error("compact boom");
+    const before = this.behavior.statsTokens ?? 0;
+    this.behavior.statsTokens = 3000;
+    return { tokensBefore: before, estimatedTokensAfter: 3000 };
   }
   async stop() {}
 }
@@ -278,31 +280,33 @@ test("a cancelled session switch keeps the current conversation and transcript",
   assert.deepEqual(textsOf(result.snapshot), ["current hello", "current hi"]);
 });
 
-test("newBotSession starts a fresh empty conversation; busy refused; cancelled keeps current", async () => {
+test("compactBotSession summarizes in place: history kept, notice appended, busy refused, failure survives", async () => {
   const root = tempRoot();
-  const behavior = { historyEvents: hist("old hello", "old hi") };
+  const behavior = { historyEvents: hist("old hello", "old hi"), statsTokens: 250_000 };
   const { service, engineFor } = stubService(root, behavior);
   const bot = await service.addBot({ name: "alpha", path: path.join(root, "alpha") });
   assert.deepEqual(textsOf(await service.transcript(bot.id)), ["old hello", "old hi"]);
 
-  // fresh chat: transcript reset, and the engine really got new_session
-  const fresh = await service.newBotSession(bot.id);
-  assert.equal(fresh.cancelled, false);
-  assert.deepEqual(textsOf(fresh.snapshot), []);
-  assert.equal(engineFor("alpha").newCalls, 1);
-  assert.deepEqual(textsOf(await service.transcript(bot.id)), []); // stays empty, history not resurrected
+  const done = await service.compactBotSession(bot.id);
+  assert.equal(done.compacted, true);
+  assert.equal(engineFor("alpha").compactCalls, 1);
+  const texts = textsOf(done.snapshot);
+  assert.ok(texts.includes("old hello") && texts.includes("old hi")); // nothing discarded to zero
+  assert.ok(texts.some((t) => /compacted: 250000 → ~3000 tokens/.test(t)), texts.join("|"));
 
   // busy bot refuses (like a session switch)
   engineFor("alpha").isStreaming = true;
-  await assert.rejects(() => service.newBotSession(bot.id), /busy/);
+  await assert.rejects(() => service.compactBotSession(bot.id), /busy/);
   engineFor("alpha").isStreaming = false;
 
-  // pi cancelling (e.g. extension dialog) keeps the current conversation
-  await engineFor("alpha").prompt("again hello"); // a live exchange in the fresh session
-  engineFor("alpha").newSession = async () => ({ cancelled: true });
-  const kept = await service.newBotSession(bot.id);
-  assert.equal(kept.cancelled, true);
-  assert.deepEqual(textsOf(kept.snapshot), ["again hello", "heard: again hello"]);
+  // a failed compact appends a warning, propagates, and leaves the chain alive
+  behavior.compactThrows = true;
+  await assert.rejects(() => service.compactBotSession(bot.id), /compact boom/);
+  const after = textsOf(await service.transcript(bot.id));
+  assert.ok(after.some((t) => /compact skipped: compact boom/.test(t)), after.join("|"));
+  behavior.compactThrows = false;
+  behavior.statsTokens = 250_000;
+  assert.equal(await service.send(bot.id, "still here"), "heard: still here");
 });
 
 test("transcript reads return live progress without queueing behind an in-flight exchange", async () => {

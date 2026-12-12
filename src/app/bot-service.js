@@ -247,30 +247,38 @@ export class BotService {
     });
   }
 
-  /** Start a fresh pi conversation for the bot (the old one stays on disk in its session files). */
-  async newBotSession(idOrName) {
+  /**
+   * Compact the bot's live pi conversation in place: pi summarizes the
+   * history (context drops to a few thousand tokens) and the SAME session
+   * continues — unlike a fresh start, nothing is discarded to zero. The
+   * display transcript keeps every message and gains a compacted notice.
+   */
+  async compactBotSession(idOrName) {
     this.assertNotGeneral(idOrName);
     const bot = this.store.getBot(idOrName);
     return this.serialized(bot, async () => {
       const engine = this.engineFor(bot);
       if (engine.isStreaming) {
-        throw new BotError(`bot ${bot.name} is busy — wait for its reply before starting a new chat`);
+        throw new BotError(`bot ${bot.name} is busy — wait for its reply before compacting`);
       }
-      if (typeof engine.newSession !== "function") {
-        throw new BotError(`bot ${bot.name} cannot start a new session`);
+      if (typeof engine.compact !== "function") {
+        throw new BotError(`bot ${bot.name} cannot compact`);
       }
-      await engine.start().catch(() => {});
-      const result = await engine.newSession();
       const wrapper = this.sessionFor(bot);
-      if (result?.cancelled) {
-        // pi stayed on the current session: keep its transcript as-is.
-        await this.loadHistory(bot);
-        return { cancelled: true, snapshot: wrapper.chat.snapshot() };
+      if (!wrapper.loaded) await this.loadHistory(bot); // notice must land on the loaded transcript
+      await engine.start().catch(() => {});
+      try {
+        const result = await engine.compact();
+        wrapper.chat.apply({
+          type: "notice",
+          level: "info",
+          text: `compacted: ${result?.tokensBefore ?? "?"} → ~${result?.estimatedTokensAfter ?? "?"} tokens`,
+        });
+      } catch (err) {
+        wrapper.chat.apply({ type: "notice", level: "warning", text: `compact skipped: ${err.message}` });
+        throw err;
       }
-      wrapper.chat = new ChatSession({ maxMessages: 200 });
-      wrapper.loaded = false;
-      await this.loadHistory(bot);
-      return { cancelled: false, snapshot: wrapper.chat.snapshot() };
+      return { compacted: true, snapshot: wrapper.chat.snapshot() };
     });
   }
 
