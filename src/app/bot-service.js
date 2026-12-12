@@ -78,12 +78,13 @@ export class BotService {
    * @param {{store: import("../bots/bot-store.js").BotStore, allowedRoots: string[],
    *   sessionRoot: string, engineFactory: (opts: object) => object, timeoutMs?: number}} opts
    */
-  constructor({ store, allowedRoots, sessionRoot, engineFactory, timeoutMs = 10 * 60_000, general = null }) {
+  constructor({ store, allowedRoots, sessionRoot, engineFactory, timeoutMs = 10 * 60_000, general = null, historyTimeoutMs = 15_000 }) {
     this.store = store;
     this.allowedRoots = allowedRoots.map((r) => path.resolve(r));
     this.sessionRoot = sessionRoot;
     this.engineFactory = engineFactory;
     this.timeoutMs = timeoutMs;
+    this.historyTimeoutMs = historyTimeoutMs;
     this.engines = new Map();
     this.sendChains = new Map();
     this.transcripts = new Map();
@@ -116,7 +117,7 @@ export class BotService {
   sessionFor(bot) {
     let wrapper = this.transcripts.get(bot.id);
     if (!wrapper) {
-      wrapper = { chat: new ChatSession({ maxMessages: 200 }), loaded: false };
+      wrapper = { chat: new ChatSession({ maxMessages: 200 }), loaded: false, loadPromise: null };
       this.transcripts.set(bot.id, wrapper);
     }
     return wrapper;
@@ -140,17 +141,40 @@ export class BotService {
   async loadHistory(bot) {
     const wrapper = this.sessionFor(bot);
     if (wrapper.loaded) return;
+    // One in-flight load per bot: concurrent reads share it instead of
+    // queueing behind each other (and behind sends) on a slow/hung pi.
+    if (!wrapper.loadPromise) {
+      wrapper.loadPromise = this.runHistoryLoad(bot, wrapper).finally(() => {
+        wrapper.loadPromise = null;
+      });
+    }
+    return wrapper.loadPromise;
+  }
+
+  async runHistoryLoad(bot, wrapper) {
     const engine = this.engineFor(bot);
     if (typeof engine.history !== "function") {
       wrapper.loaded = true; // test doubles without history: live chat is all there is
       return;
     }
     let events;
+    let timer = null;
     try {
-      await engine.start();
-      events = await engine.history();
+      // Bounded: a hung pi start/history must never hold the bot's queue
+      // (transcript reads serialize with sends) indefinitely.
+      events = await Promise.race([
+        (async () => {
+          await engine.start();
+          return engine.history();
+        })(),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error("history load timed out")), this.historyTimeoutMs);
+        }),
+      ]);
     } catch {
-      return; // pi not up yet: stay unloaded and retry on the next read
+      return; // stay unloaded: the next read retries, sends are not held beyond the timeout
+    } finally {
+      if (timer) clearTimeout(timer);
     }
     wrapper.loaded = true;
     if (!events.length) return;
@@ -197,10 +221,15 @@ export class BotService {
       await engine.start().catch(() => {});
       const result = await engine.switchSession(file); // validates the file stays inside the bot's session dir
       const wrapper = this.sessionFor(bot);
+      if (result?.cancelled) {
+        // pi stayed on the current session: keep its transcript as-is.
+        await this.loadHistory(bot);
+        return { cancelled: true, snapshot: wrapper.chat.snapshot() };
+      }
       wrapper.chat = new ChatSession({ maxMessages: 200 });
       wrapper.loaded = false;
       await this.loadHistory(bot);
-      return { cancelled: !!result?.cancelled, snapshot: wrapper.chat.snapshot() };
+      return { cancelled: false, snapshot: wrapper.chat.snapshot() };
     });
   }
 

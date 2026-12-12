@@ -195,6 +195,79 @@ test("bot sessions list from disk and switch replaces the open conversation", as
   await assert.rejects(() => service.switchBotSession(bot.id, "/s/new.jsonl"), /busy/);
 });
 
+test("a hung engine start cannot stall transcript reads or the send queue forever", async () => {
+  const root = tempRoot();
+  const behavior = { historyEvents: hist("hello bot", "hi back"), hangStart: true };
+  const store = new BotStore({ file: path.join(root, "bots.json") });
+  const engines = new Map();
+  const service = new BotService({
+    store,
+    allowedRoots: [root],
+    sessionRoot: path.join(root, "sessions"),
+    historyTimeoutMs: 60,
+    engineFactory: (opts) => {
+      if (!engines.has(opts.name)) {
+        const engine = new StubEngine(behavior);
+        const realStart = engine.start.bind(engine);
+        engine.start = () => (behavior.hangStart ? new Promise(() => {}) : realStart());
+        engines.set(opts.name, engine);
+      }
+      return engines.get(opts.name);
+    },
+  });
+  const bot = await service.addBot({ name: "alpha", path: path.join(root, "alpha") });
+  const startedAt = Date.now();
+  const during = await service.transcript(bot.id);
+  assert.ok(Date.now() - startedAt < 2000, "transcript must not wait on a hung pi");
+  assert.equal(during.messages.length, 0); // live snapshot, history not yet loaded
+  behavior.hangStart = false; // pi recovers
+  const after = await service.transcript(bot.id);
+  assert.deepEqual(textsOf(after), ["hello bot", "hi back"]);
+});
+
+test("concurrent transcript reads share one history load", async () => {
+  const root = tempRoot();
+  let starts = 0;
+  const behavior = { historyEvents: hist("hello bot", "hi back") };
+  const store = new BotStore({ file: path.join(root, "bots.json") });
+  const engines = new Map();
+  const service = new BotService({
+    store,
+    allowedRoots: [root],
+    sessionRoot: path.join(root, "sessions"),
+    engineFactory: (opts) => {
+      if (!engines.has(opts.name)) {
+        const engine = new StubEngine(behavior);
+        const realStart = engine.start.bind(engine);
+        engine.start = async () => {
+          starts += 1;
+          await new Promise((r) => setTimeout(r, 30));
+          return realStart();
+        };
+        engines.set(opts.name, engine);
+      }
+      return engines.get(opts.name);
+    },
+  });
+  const bot = await service.addBot({ name: "alpha", path: path.join(root, "alpha") });
+  const [a, b] = await Promise.all([service.transcript(bot.id), service.transcript(bot.id)]);
+  assert.deepEqual(textsOf(a), ["hello bot", "hi back"]);
+  assert.deepEqual(textsOf(b), ["hello bot", "hi back"]);
+  assert.equal(starts, 1); // one load served both reads
+});
+
+test("a cancelled session switch keeps the current conversation and transcript", async () => {
+  const root = tempRoot();
+  const behavior = { historyEvents: hist("current hello", "current hi"), cancelSwitch: true };
+  const { service, engineFor } = stubService(root, behavior);
+  const bot = await service.addBot({ name: "alpha", path: path.join(root, "alpha") });
+  await service.listBotSessions(bot.id); // creates the engine stub
+  engineFor("alpha").switchSession = async () => ({ cancelled: true });
+  const result = await service.switchBotSession(bot.id, "/s/elsewhere.jsonl");
+  assert.equal(result.cancelled, true);
+  assert.deepEqual(textsOf(result.snapshot), ["current hello", "current hi"]);
+});
+
 test("adding a bot to a fresh path inits git, commits a HEAD, and keeps identity", async () => {
   const root = tempRoot();
   const { service, engines } = makeService(root);

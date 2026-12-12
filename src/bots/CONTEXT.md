@@ -12,7 +12,11 @@ the lifecycle: allowed roots, git init, identity).
 - Bot transcripts reload pi's persisted session history on first read
   after a restart (serialized with sends, loaded once, replaces live
   state); per-bot session files can be listed and switched to from the
-  UI, and a busy bot refuses the switch (2026-12-12).
+  UI, and a busy bot refuses the switch (2026-12-12). History loads are
+  deduped and time-bounded so a hung pi cannot stall the bot's queue.
+- In the UI a specialist bot takes over the main column (its chat and
+  composer replace the director's) and the sidebar Sessions list shows
+  its sessions; the general bot/back button restores the main chat.
 - The general bot (director of directors) heads every listing but is NOT
   stored: it is the main chat session. `__general` cannot be messaged,
   given cards, or re-added at its path/name — those fail with a pointer

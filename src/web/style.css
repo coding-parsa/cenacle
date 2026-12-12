@@ -314,26 +314,32 @@ button:hover { border-color: var(--accent); }
   font: inherit;
   font-size: 12px;
 }
-#bot-chat { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
-#bot-chat[hidden] { display: none; }
-#bot-chat-head { color: var(--accent); margin-bottom: 6px; overflow-wrap: anywhere; }
-#bot-sessions[hidden] { display: none; }
-.bot-sessions-head { color: var(--dim); font-size: 11px; letter-spacing: 0.05em; margin-bottom: 4px; }
-#bot-session-list { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 2px; max-height: 120px; overflow-y: auto; }
-.bot-session-row { font-size: 11px; padding: 4px 8px; overflow-wrap: anywhere; }
-#bot-chat-log .message.user .text { max-width: 92%; }
-#bot-chat-log { display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow-y: auto; margin-bottom: 8px; }
-#bot-chat-form { display: flex; gap: 6px; }
-#bot-chat-input {
+/* Bot view takes over the main column (and the sidebar sessions list):
+   the director's composer/queue/header actions hide while a bot is open. */
+.shell.bot-mode #log,
+.shell.bot-mode #composer,
+.shell.bot-mode #queue,
+.shell.bot-mode #new-session,
+.shell.bot-mode #stop,
+.shell.bot-mode #clear-queue { display: none !important; }
+.bot-view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.bot-view[hidden] { display: none; }
+.bot-view-head { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+#bot-view-title { color: var(--accent); overflow-wrap: anywhere; }
+.bot-main-log { flex: 1; overflow-y: auto; min-height: 0; padding: 16px 0; display: flex; flex-direction: column; gap: 14px; }
+.bot-main-log .message.user .text { max-width: 92%; }
+.bot-main-form { display: flex; gap: 8px; padding: 12px 0 20px; border-top: 1px solid var(--line); }
+#bot-main-input {
   flex: 1;
   background: var(--panel);
   color: var(--text);
   border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 4px 8px;
+  border-radius: 8px;
+  padding: 8px 10px;
   font: inherit;
-  font-size: 12px;
 }
+#bot-main-input:focus { outline: none; border-color: var(--accent); }
+.bot-session-row { font-size: 11px; padding: 4px 8px; overflow-wrap: anywhere; }
 .card-empty { color: var(--dim); }
 .sessions-heading { margin-top: 16px; }
 #session-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }

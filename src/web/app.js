@@ -575,9 +575,23 @@ document.addEventListener("keydown", (event) => {
 let currentBotId = null;
 let currentBotSessionFile = null;
 let botSessionSignature = "";
+let botViewGeneration = 0;
+
+/**
+ * Bot view swaps the main column: the bot's own chat replaces the director
+ * chat, and the sidebar Sessions list shows this bot's sessions instead of
+ * the director's. Switching back (general row / back button) restores both.
+ */
+function setBotView(bot) {
+  botViewGeneration += 1;
+  document.querySelector(".shell")?.classList.toggle("bot-mode", !!bot);
+  document.getElementById("bot-view").hidden = !bot;
+  document.getElementById("sessions-heading").textContent = bot ? `Sessions — ${bot.name}` : "Sessions";
+  if (bot) document.getElementById("bot-view-title").textContent = `${bot.name} — ${bot.path}`;
+}
 
 function paintBotMessages(messages) {
-  const logEl = document.getElementById("bot-chat-log");
+  const logEl = document.getElementById("bot-main-log");
   logEl.replaceChildren();
   if (!messages || !messages.length) {
     logEl.append(el("div", "card-branch", "No messages yet — say hello below."));
@@ -597,29 +611,33 @@ function paintBotMessages(messages) {
 
 async function loadBotTranscript() {
   const id = currentBotId;
+  const generation = botViewGeneration;
   if (!id) return;
   const response = await fetch(`/api/bots/${encodeURIComponent(id)}`).catch(() => null);
-  if (!response || !response.ok || currentBotId !== id) return;
+  if (!response || !response.ok || currentBotId !== id || generation !== botViewGeneration) return;
   const data = await response.json().catch(() => null);
-  if (currentBotId !== id || !data) return;
+  if (currentBotId !== id || generation !== botViewGeneration || !data) return;
   paintBotMessages(data.messages || []);
 }
 
-/** The bot's conversation files, newest first; clicking one opens that chat. */
+/** The bot's conversation files in the sidebar Sessions list, newest first. */
 async function loadBotSessions(force = false) {
   const id = currentBotId;
+  const generation = botViewGeneration;
   if (!id) return;
   const response = await fetch(`/api/bots/${encodeURIComponent(id)}/sessions`).catch(() => null);
-  if (!response || !response.ok || currentBotId !== id) return;
+  if (!response || !response.ok || currentBotId !== id || generation !== botViewGeneration) return;
   const data = await response.json().catch(() => null);
-  if (currentBotId !== id || !data) return;
+  if (currentBotId !== id || generation !== botViewGeneration || !data) return;
   const sessions = data.sessions || [];
   const signature = sessions.map((s) => `${s.file}:${s.messages}:${s.mtime}`).join("|");
   if (!force && signature === botSessionSignature) return;
   botSessionSignature = signature;
-  document.getElementById("bot-sessions").hidden = !sessions.length;
-  const list = document.getElementById("bot-session-list");
-  list.replaceChildren();
+  sessionList.replaceChildren();
+  if (!sessions.length) {
+    sessionList.append(el("li", "card-empty", "no sessions yet — send a message to start one"));
+    return;
+  }
   const activeFile = currentBotSessionFile || sessions[0]?.file || null;
   for (const session of sessions) {
     const label = session.name || session.id || session.file;
@@ -631,6 +649,7 @@ async function loadBotSessions(force = false) {
     );
     item.title = session.file;
     item.addEventListener("click", async () => {
+      botViewGeneration += 1; // invalidate any in-flight transcript paint
       const res = await fetch(`/api/bots/${encodeURIComponent(id)}/sessions/switch`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -642,29 +661,53 @@ async function loadBotSessions(force = false) {
         return;
       }
       const switched = await res.json().catch(() => null);
+      if (switched?.cancelled) {
+        await loadBotSessions(true); // pi stayed put: keep the current conversation active
+        await loadBotTranscript();
+        return;
+      }
       currentBotSessionFile = session.file;
       if (switched) paintBotMessages(switched.messages || []);
       await loadBotSessions(true);
-      document.getElementById("bot-chat-input").focus();
+      document.getElementById("bot-main-input").focus();
     });
-    list.append(item);
+    sessionList.append(item);
   }
 }
 
-document.getElementById("bot-chat-form").addEventListener("submit", async (event) => {
+function backToGeneral() {
+  currentBotId = null;
+  currentBotSessionFile = null;
+  botSessionSignature = "";
+  setBotView(null);
+  log.scrollTop = log.scrollHeight;
+  input.focus();
+  loadBots(); // refresh the active highlight
+  loadSessions(); // restore the director's session list
+}
+document.getElementById("bot-back").addEventListener("click", backToGeneral);
+
+document.getElementById("bot-main-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!currentBotId) return;
-  const input = document.getElementById("bot-chat-input");
-  const message = input.value.trim();
+  const botInput = document.getElementById("bot-main-input");
+  const sendBtn = document.getElementById("bot-main-send");
+  const message = botInput.value.trim();
   if (!message) return;
-  input.value = "";
-  await fetch(`/api/bots/${encodeURIComponent(currentBotId)}/send`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ message }),
-  }).catch(() => null);
-  await loadBotTranscript();
-  await loadBotSessions(true);
+  botInput.value = "";
+  sendBtn.disabled = true;
+  try {
+    await fetch(`/api/bots/${encodeURIComponent(currentBotId)}/send`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message }),
+    }).catch(() => null);
+    await loadBotTranscript();
+    await loadBotSessions(true);
+  } finally {
+    sendBtn.disabled = false;
+    botInput.focus();
+  }
 });
 
 async function loadBots() {
@@ -713,19 +756,11 @@ async function loadBots() {
     return row;
   };
   // The general bot heads the list: it is the main chat itself (director of
-  // directors), so clicking it just returns there — no bot-chat panel.
+  // directors), so clicking it just returns to the main chat view.
   const general = data && data.general;
   if (general) {
     const row = botRow(general, { general: true });
-    row.addEventListener("click", () => {
-      currentBotId = null;
-      currentBotSessionFile = null;
-      botSessionSignature = "";
-      document.getElementById("bot-chat").hidden = true;
-      log.scrollTop = log.scrollHeight;
-      input.focus();
-      loadBots(); // refresh the active highlight
-    });
+    row.addEventListener("click", backToGeneral);
     list.append(row);
   }
   let specialists = 0;
@@ -736,12 +771,11 @@ async function loadBots() {
       currentBotId = bot.id;
       currentBotSessionFile = null; // default: the bot's newest conversation
       botSessionSignature = "";
-      document.getElementById("bot-chat").hidden = false;
-      document.getElementById("bot-chat-head").textContent = `${bot.name} — ${bot.path}`;
+      setBotView(bot);
       await loadBotSessions(true);
       await loadBotTranscript();
       await loadBots();
-      document.getElementById("bot-chat-input").focus();
+      document.getElementById("bot-main-input").focus();
     });
     list.append(row);
   }
@@ -749,6 +783,11 @@ async function loadBots() {
 }
 
 async function loadSessions() {
+  if (currentBotId) {
+    // A bot is open: the sidebar Sessions list belongs to it, not the director.
+    await loadBotSessions();
+    return;
+  }
   const response = await fetch("/api/sessions").catch(() => null);
   if (!response || !response.ok) return;
   const data = await response.json().catch(() => null);
