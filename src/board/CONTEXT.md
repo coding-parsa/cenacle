@@ -12,7 +12,7 @@ gate, the parallel CardScheduler, and publishing merged work.
   the same time. There is NO fixed numeric parallelism cap (owner's call,
   docs/specs/parallelism.md): every runnable card auto-starts (deps merged
   + scope free), bounded only by memory admission (available RAM / ~256MiB
-  per worker). PIDESK_MINI_PARALLEL is an optional operator override.
+  per worker). CENACLE_PARALLEL is an optional operator override.
   Cards interrupted by a server restart are requeued and resumed in their
   existing worktree (loop guard: blocked after 3 resumes).
 - Red team: mechanical verify first, then a read-only reviewer agent.

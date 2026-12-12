@@ -82,6 +82,12 @@ test("settings popover lives outside the composer so it opens in bot view too", 
   assert.match(app, /settingsPanel\.hidden/); // drawer Escape/trap yield to the open popover
 });
 
+test("the pre-rename last-bot preference migrates instead of being lost", () => {
+  assert.match(html, /<title>Cenacle<\/title>/);
+  assert.match(app, /const LAST_BOT_KEY = "cenacle:lastBotId"/);
+  assert.match(app, /LEGACY_LAST_BOT_KEY = "pidesk-mini:lastBotId"/);
+});
+
 test("small screens stack controls and keep targets tappable", () => {
   assert.match(css, /@media \(max-width: 640px\)/);
   assert.match(css, /@media \(max-width: 420px\)/);

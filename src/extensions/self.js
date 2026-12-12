@@ -7,7 +7,10 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 
-const baseUrl = process.env.PIDESK_MINI_HTTP || `http://127.0.0.1:${process.env.PIDESK_MINI_PORT || 5190}`;
+const baseUrl =
+  process.env.CENACLE_HTTP ||
+  process.env.PIDESK_MINI_HTTP ||
+  `http://127.0.0.1:${process.env.CENACLE_PORT || process.env.PIDESK_MINI_PORT || 5190}`;
 
 const result = (text) => ({ content: [{ type: "text", text }], details: {} });
 

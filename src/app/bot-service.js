@@ -50,8 +50,8 @@ export async function prepareRepo(dir, botName = "bot") {
   const initialized = !(await isRepo(dir));
   if (initialized) {
     await git(dir, ["init", "-q", "-b", "main"]);
-    await git(dir, ["config", "user.name", `PiDesk Bot ${botName}`]).catch(() => {});
-    await git(dir, ["config", "user.email", "bot@pidesk.local"]).catch(() => {});
+    await git(dir, ["config", "user.name", `Cenacle Bot ${botName}`]).catch(() => {});
+    await git(dir, ["config", "user.email", "bot@cenacle.local"]).catch(() => {});
     const gitignore = path.join(dir, ".gitignore");
     const existing = fs.existsSync(gitignore) ? fs.readFileSync(gitignore, "utf8") : "";
     const missing = DEFAULT_IGNORES.filter((line) => !existing.split("\n").includes(line));

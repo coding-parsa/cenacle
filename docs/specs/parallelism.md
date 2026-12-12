@@ -20,7 +20,7 @@ magic number. Reach the highest parallelism the workload allows.
   Effective capacity = floor(available / perWorkerBytes), at least 1 for
   progress. When memory is tight the scheduler simply waits and re-checks
   on the next completion / periodic pump tick in main.
-- **Explicit override still exists:** `PIDESK_MINI_PARALLEL` (or the
+- **Explicit override still exists:** `CENACLE_PARALLEL` (or the
   scheduler's `maxParallel` option) sets a fixed cap when an operator
   deliberately wants one. Unset = dynamic.
 - **Resume, don't kill.** A server restart sweeps `running` cards back to
@@ -39,4 +39,4 @@ magic number. Reach the highest parallelism the workload allows.
   until memory frees and pump runs again; progress never fully stalls.
 - `sweepRunning` requeues a running card (`resumes: 1`, failReason
   cleared); the 4th interruption blocks it.
-- Explicit `maxParallel`/`PIDESK_MINI_PARALLEL` still caps when set.
+- Explicit `maxParallel`/`CENACLE_PARALLEL` still caps when set.

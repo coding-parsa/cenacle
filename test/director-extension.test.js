@@ -104,7 +104,7 @@ test("a dead board API returns an error result instead of throwing", async () =>
 });
 
 test("run_card never polls, so a dead board API mid-run cannot hang it", async () => {
-  process.env.PIDESK_MINI_DIRECTOR_POLL_MS = "10";
+  process.env.CENACLE_DIRECTOR_POLL_MS = "10";
   let calls = 0;
   const { tools } = setup(async (url) => {
     calls += 1;
@@ -134,7 +134,7 @@ test("run_many starts all cards and returns immediately", async () => {
       ],
     });
   });
-  process.env.PIDESK_MINI_DIRECTOR_POLL_MS = "5";
+  process.env.CENACLE_DIRECTOR_POLL_MS = "5";
   const result = await tools.get("board_run_many").execute("c1", { ids: ["t1", "t2"] });
   assert.deepEqual(started.sort(), ["t1", "t2"]);
   assert.match(textOf(result), /started t1/);
@@ -149,7 +149,7 @@ test("run_many with no ids answers immediately instead of polling", async () => 
 });
 
 test("create_card stamps the bot identity from the environment when present", async () => {
-  process.env.PIDESK_MINI_BOT_ID = "b7";
+  process.env.CENACLE_BOT_ID = "b7";
   const bodies = [];
   const { tools } = setup(async (url, init) => {
     bodies.push(JSON.parse(init.body));
@@ -157,12 +157,12 @@ test("create_card stamps the bot identity from the environment when present", as
   });
   await tools.get("board_create_card").execute("c1", { title: "T", goal: "G", scope: ["a.txt"] });
   assert.equal(bodies[0].botId, "b7");
-  delete process.env.PIDESK_MINI_BOT_ID;
+  delete process.env.CENACLE_BOT_ID;
 });
 
 test("run_many treats a card that never appears as refused, not a 15-minute wait", async () => {
-  process.env.PIDESK_MINI_DIRECTOR_POLL_MS = "5";
-  process.env.PIDESK_MINI_DIRECTOR_TIMEOUT_MS = "30000";
+  process.env.CENACLE_DIRECTOR_POLL_MS = "5";
+  process.env.CENACLE_DIRECTOR_TIMEOUT_MS = "30000";
   const { tools } = setup(async (url) => {
     if (String(url).endsWith("/run")) return jsonResponse(202, { started: "t9" });
     return jsonResponse(200, { cards: [] });

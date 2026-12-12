@@ -19,6 +19,12 @@ import { BotStore } from "./bots/bot-store.js";
 import { BotService } from "./app/bot-service.js";
 import { chainForTier } from "./app/tier-models.js";
 import { execFileSync } from "node:child_process";
+import { applyLegacyEnvPrefix } from "./core/env.js";
+
+// Cenacle was pidesk-mini until the 2026-12 rename: accept a legacy
+// PIDESK_MINI_* environment (existing systemd unit files, shell exports)
+// wherever the CENACLE_* name is absent. Must run before any env read below.
+applyLegacyEnvPrefix();
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const validPort = (raw) => {
@@ -26,19 +32,19 @@ const validPort = (raw) => {
   return Number.isInteger(n) && n >= 1 && n <= 65535 ? n : 5190;
 };
 const env = process.env;
-const dataDir = env.PIDESK_MINI_DATA || path.join(os.homedir(), ".local", "share", "pidesk-mini");
+const dataDir = env.CENACLE_DATA || path.join(os.homedir(), ".local", "share", "cenacle");
 const sessionDir = path.join(dataDir, "sessions");
 fs.mkdirSync(sessionDir, { recursive: true });
 
-const routerOn = env.PIDESK_MINI_ROUTER !== "0";
+const routerOn = env.CENACLE_ROUTER !== "0";
 const routerChain =
   env.PI_ROUTER_CHAIN ||
   "opencode-go/muse-ember-1.1-free,opencode-go/subq-savant-1.4-free,openrouter/nvidia/nemotron-3-ultra-550b-a55b:free";
 const engine = new PiEngine({
-  name: env.PIDESK_MINI_NAME || "pidesk-mini",
+  name: env.CENACLE_NAME || "cenacle",
   // The main (director) bot lives in the harness's own folder by default;
   // its tools are not confined to cwd, so access is not limited by this.
-  cwd: env.PIDESK_MINI_CWD || path.dirname(here),
+  cwd: env.CENACLE_CWD || path.dirname(here),
   sessionDir,
   bin: env.PI_BIN || "pi",
   model: routerOn ? "router/auto" : env.PI_MODEL || "",
@@ -59,23 +65,23 @@ const engine = new PiEngine({
     "Folders may carry a CONTEXT.md with decisions and policies: read it (docs_read) before planning work in a folder, and record durable decisions there with docs_append_decision instead of re-deriving them.",
     "You can inspect yourself: self_status reports your live hardware, versions, model and board state; self_ui_snapshot shows exactly what the user sees. Use them before diagnosing any environment or UI problem — never guess numbers. If the user asks what went wrong or about errors in this chat, check self_ui_snapshot first and answer from what it shows: provider-error notices in the UI are real even when your own turn history does not mention them — never tell the user there were no errors without checking.",
   ].join("\n"),
-  args: env.PIDESK_MINI_PI_ARGS ? env.PIDESK_MINI_PI_ARGS.split(/\s+/).filter(Boolean) : [],
+  args: env.CENACLE_PI_ARGS ? env.CENACLE_PI_ARGS.split(/\s+/).filter(Boolean) : [],
   env: {
     HOME: env.HOME || os.homedir(),
     PI_ROUTER_CHAIN: routerChain,
-    PIDESK_MINI_HTTP: `http://127.0.0.1:${validPort(env.PIDESK_MINI_PORT)}`,
-    PIDESK_MINI_PORT: String(validPort(env.PIDESK_MINI_PORT)),
+    CENACLE_HTTP: `http://127.0.0.1:${validPort(env.CENACLE_PORT)}`,
+    CENACLE_PORT: String(validPort(env.CENACLE_PORT)),
   },
 });
 
-const compactThreshold = Number(env.PIDESK_MINI_COMPACT_THRESHOLD_TOKENS || 240_000);
+const compactThreshold = Number(env.CENACLE_COMPACT_THRESHOLD_TOKENS || 240_000);
 // pi keeps its queue only in memory; persist the undelivered remainder so a
 // server restart can re-send it (delivered history is pi's session file).
 const queueFile = path.join(dataDir, "queue.json");
 const service = new ChatService({
   engine,
   compactionThresholdTokens: compactThreshold > 0 ? compactThreshold : null,
-  retryDelayMs: Number(env.PIDESK_MINI_RETRY_DELAY_MS || 3000),
+  retryDelayMs: Number(env.CENACLE_RETRY_DELAY_MS || 3000),
   onQueueChange: (queue) => {
     try {
       fs.writeFileSync(queueFile, JSON.stringify(queue));
@@ -115,8 +121,8 @@ const board = new BoardStore({ file: path.join(dataDir, "board.json") });
 await board.load().catch((err) => console.error(`board unavailable: ${err.message}`));
 const swept = await board.sweepRunning("server restarted during run").catch(() => []);
 if (swept.length) console.log(`board: resumed orphaned running card(s) ${swept.join(", ")} (requeued, worktrees reused)`);
-const testCommand = env.PIDESK_MINI_TEST_COMMAND
-  ? env.PIDESK_MINI_TEST_COMMAND.split(/\s+/).filter(Boolean)
+const testCommand = env.CENACLE_TEST_COMMAND
+  ? env.CENACLE_TEST_COMMAND.split(/\s+/).filter(Boolean)
   : null;
 const runner = new WorkerRunner({
   board,
@@ -124,8 +130,8 @@ const runner = new WorkerRunner({
   workRoot: path.join(dataDir, "worktrees"),
   testCommand,
   redTeam: true,
-  publishMode: env.PIDESK_MINI_PUBLISH_MODE || null,
-  publishRemote: env.PIDESK_MINI_GIT_REMOTE || "origin",
+  publishMode: env.CENACLE_PUBLISH_MODE || null,
+  publishRemote: env.CENACLE_GIT_REMOTE || "origin",
   activityLog: new ActivityLog({ dir: path.join(dataDir, "worker-logs") }),
   engineFactory: ({ name, cwd, tier }) =>
     new PiEngine({
@@ -145,9 +151,9 @@ const runner = new WorkerRunner({
   },
 });
 // No fixed numeric cap by default: deps + scope + memory admission bound
-// parallelism. PIDESK_MINI_PARALLEL, when explicitly set, is an operator
+// parallelism. CENACLE_PARALLEL, when explicitly set, is an operator
 // override for a fixed cap.
-const parallelEnv = Number(env.PIDESK_MINI_PARALLEL);
+const parallelEnv = Number(env.CENACLE_PARALLEL);
 const scheduler = new CardScheduler({
   board,
   runner,
@@ -188,8 +194,8 @@ const getBaseSha = async () => {
 
 const botStore = new BotStore({ file: path.join(dataDir, "bots.json") });
 await botStore.load().catch((err) => console.error(`bots unavailable: ${err.message}`));
-const botRoots = env.PIDESK_MINI_BOT_ROOTS
-  ? env.PIDESK_MINI_BOT_ROOTS.split(path.delimiter).filter(Boolean)
+const botRoots = env.CENACLE_BOT_ROOTS
+  ? env.CENACLE_BOT_ROOTS.split(path.delimiter).filter(Boolean)
   : [os.homedir(), engine.opts.cwd];
 const bots = new BotService({
   store: botStore,
@@ -224,9 +230,9 @@ const bots = new BotService({
       env: {
         HOME: env.HOME || os.homedir(),
         PI_ROUTER_CHAIN: chainForTier(opts.tier, env),
-        PIDESK_MINI_BOT_ID: opts.botId || "",
-        PIDESK_MINI_HTTP: `http://127.0.0.1:${validPort(env.PIDESK_MINI_PORT)}`,
-        PIDESK_MINI_PORT: String(validPort(env.PIDESK_MINI_PORT)),
+        CENACLE_BOT_ID: opts.botId || "",
+        CENACLE_HTTP: `http://127.0.0.1:${validPort(env.CENACLE_PORT)}`,
+        CENACLE_PORT: String(validPort(env.CENACLE_PORT)),
       },
     }),
 });
@@ -235,8 +241,8 @@ const app = createHttpServer({
   service,
   bots,
   webRoot: path.join(here, "web"),
-  host: env.PIDESK_MINI_HOST || "127.0.0.1",
-  port: validPort(env.PIDESK_MINI_PORT),
+  host: env.CENACLE_HOST || "127.0.0.1",
+  port: validPort(env.CENACLE_PORT),
   board,
   runner: guardedRunner,
   onCardActivity: async (id) => runner.activityFor(id),
@@ -245,8 +251,8 @@ const app = createHttpServer({
     const result = await publishCard({
       repoDir,
       branch: card.branch,
-      mode: body.mode || env.PIDESK_MINI_PUBLISH_MODE || "push-main",
-      remote: env.PIDESK_MINI_GIT_REMOTE || "origin",
+      mode: body.mode || env.CENACLE_PUBLISH_MODE || "push-main",
+      remote: env.CENACLE_GIT_REMOTE || "origin",
       title: `${card.id}: ${card.title}`,
       body: card.report || "",
     });
@@ -270,13 +276,13 @@ const app = createHttpServer({
   },
 });
 await app.start();
-console.log(`pidesk-mini listening on ${app.url} · cwd ${engine.opts.cwd} · data ${dataDir}`);
+console.log(`cenacle listening on ${app.url} · cwd ${engine.opts.cwd} · data ${dataDir}`);
 
 let shuttingDown = false;
 async function shutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
-  console.log(`pidesk-mini stopping (${signal})`);
+  console.log(`cenacle stopping (${signal})`);
   await app.stop();
   clearInterval(boardWatchTimer);
   await runner.stopAll().catch(() => {});

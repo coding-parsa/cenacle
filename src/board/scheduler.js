@@ -3,7 +3,7 @@
 // NO default numeric cap — parallelism is bounded per card by its deps and
 // scope, plus a memory admission check (available RAM / per-worker
 // estimate) so a burst of cards cannot OOM the host. An operator may still
-// set an explicit maxParallel/PIDESK_MINI_PARALLEL. Runnable queued cards
+// set an explicit maxParallel/CENACLE_PARALLEL. Runnable queued cards
 // auto-start on pump (creation, completion, or the periodic tick in main);
 // enqueue() stays as an idempotent explicit trigger that joins the same
 // execution and resolves with its result.

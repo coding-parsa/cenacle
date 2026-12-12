@@ -681,16 +681,26 @@ let botsData = { general: null, bots: [] };
 let optimisticBotText = null;
 let botTranscriptSeq = 0;
 let restoredLastBot = false;
-const LAST_BOT_KEY = "pidesk-mini:lastBotId";
+const LAST_BOT_KEY = "cenacle:lastBotId";
+const LEGACY_LAST_BOT_KEY = "pidesk-mini:lastBotId"; // pre-rename key, migrated on first read
 function rememberLastBot(id) {
   try {
     if (id) localStorage.setItem(LAST_BOT_KEY, id);
     else localStorage.removeItem(LAST_BOT_KEY);
+    localStorage.removeItem(LEGACY_LAST_BOT_KEY); // never resurrect the old preference
   } catch {}
 }
 function storedLastBotId() {
   try {
-    return localStorage.getItem(LAST_BOT_KEY);
+    const current = localStorage.getItem(LAST_BOT_KEY);
+    if (current) return current;
+    const legacy = localStorage.getItem(LEGACY_LAST_BOT_KEY);
+    if (legacy) {
+      localStorage.setItem(LAST_BOT_KEY, legacy);
+      localStorage.removeItem(LEGACY_LAST_BOT_KEY);
+      return legacy;
+    }
+    return current;
   } catch {
     return null;
   }

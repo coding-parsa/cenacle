@@ -1,4 +1,4 @@
-# PiDesk Mini — product context
+# Cenacle — product context
 
 ## What this is
 A director/worker harness over pi: the user talks to one director agent,

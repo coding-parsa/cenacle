@@ -2,7 +2,10 @@
 // board through the same HTTP doors the UI uses. The board stays the single
 // source of truth; this file only translates tool calls into HTTP calls.
 
-const baseUrl = process.env.PIDESK_MINI_HTTP || `http://127.0.0.1:${process.env.PIDESK_MINI_PORT || 5190}`;
+const baseUrl =
+  process.env.CENACLE_HTTP ||
+  process.env.PIDESK_MINI_HTTP ||
+  `http://127.0.0.1:${process.env.CENACLE_PORT || process.env.PIDESK_MINI_PORT || 5190}`;
 
 const result = (text) => ({ content: [{ type: "text", text }], details: {} });
 
@@ -61,7 +64,8 @@ export default function directorTools(pi) {
     },
     async execute(_toolCallId, params) {
       const payload = { ...params };
-      if (!payload.botId && process.env.PIDESK_MINI_BOT_ID) payload.botId = process.env.PIDESK_MINI_BOT_ID;
+      const botId = process.env.CENACLE_BOT_ID || process.env.PIDESK_MINI_BOT_ID;
+      if (!payload.botId && botId) payload.botId = botId;
       const { status, body } = await call("/api/board/cards", jsonInit(payload));
       if (status !== 201) return result(`create failed (HTTP ${status}): ${body.error || ""}`);
       return result(`created ${body.card.id} (${body.card.status}): ${body.card.title}`);

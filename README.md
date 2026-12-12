@@ -1,11 +1,13 @@
-# PiDesk Mini
+# Cenacle
 
-The smallest PiDesk: **one `pi --mode rpc` child, one web UI**. Zero runtime
-dependencies, no build step, Node >= 22.
+You, a pi director, its bots and its workers around one table: **one
+`pi --mode rpc` child, one web UI**. Zero runtime dependencies, no build
+step, Node >= 22.
 
-This is the clean-core v1: chat with one pi agent, watch its text, thinking and
-tool calls stream, stop it when needed. Everything else (board, director,
-Telegram, memory) is deliberately out.
+Chat with the director, watch its text, thinking and tool calls stream, stop
+it when needed — and let it delegate: board cards for workers, specialist
+bots for their own repos. (Cenacle was named *pidesk-mini* until 2026-12;
+old deployments still work, see Configuration.)
 
 ## Run
 
@@ -16,16 +18,20 @@ npm start          # node src/main.js
 
 ## Configuration (environment)
 
+Renamed from *pidesk-mini* in 2026-12: a legacy `PIDESK_MINI_*` variable is
+still honored wherever the `CENACLE_*` name is absent (the new name wins
+when both are set), so an existing systemd EnvironmentFile keeps working.
+
 | variable | default | meaning |
 |---|---|---|
-| `PIDESK_MINI_HOST` | `127.0.0.1` | bind address |
-| `PIDESK_MINI_PORT` | `5190` | port |
-| `PIDESK_MINI_DATA` | `~/.local/share/pidesk-mini` | sessions (pi session dir) |
-| `PIDESK_MINI_CWD` | harness install dir | the main (director) bot's folder; its tools can reach any path the process can |
+| `CENACLE_HOST` | `127.0.0.1` | bind address |
+| `CENACLE_PORT` | `5190` | port |
+| `CENACLE_DATA` | `~/.local/share/cenacle` | sessions (pi session dir) |
+| `CENACLE_CWD` | harness install dir | the main (director) bot's folder; its tools can reach any path the process can |
 | `PI_BIN` | `pi` | the pi executable |
 | `PI_MODEL` | pi's default | `provider/model` passed to pi |
 | `PI_THINKING` | pi's default | thinking level |
-| `PIDESK_MINI_PI_ARGS` | – | extra argv for pi, space separated |
+| `CENACLE_PI_ARGS` | – | extra argv for pi, space separated |
 
 ## Architecture
 
@@ -56,11 +62,11 @@ so no model is called in the suite.
 Lives on `hermes-vps` (103.75.199.238) at <https://c.codingparsa.com>, behind
 nginx basic auth, next to (not touching) the original `pi-desk.service`.
 
-- code `/opt/pidesk-mini`, data `/var/lib/pidesk-mini`, config `/etc/pidesk-mini.env`
-- `pidesk-mini.service`, port `5190` on `127.0.0.1`
-- nginx vhost `c.codingparsa.com`, auth `/etc/nginx/pidesk-mini.htpasswd`, certbot cert
+- code `/opt/cenacle`, data `/var/lib/cenacle`, config `/etc/cenacle.env`
+- `cenacle.service`, port `5190` on `127.0.0.1`
+- nginx vhost `c.codingparsa.com`, auth `/etc/nginx/cenacle.htpasswd`, certbot cert
 
 ```bash
-tar czf - --exclude=node_modules --exclude=.git . | ssh hermes-vps 'tar xzf - -C /opt/pidesk-mini'
-ssh hermes-vps 'systemctl restart pidesk-mini'
+tar czf - --exclude=node_modules --exclude=.git . | ssh hermes-vps 'tar xzf - -C /opt/cenacle'
+ssh hermes-vps 'systemctl restart cenacle'
 ```

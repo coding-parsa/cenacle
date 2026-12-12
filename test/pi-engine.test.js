@@ -11,7 +11,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const fake = path.join(here, "fixtures", "fake-pi.js");
 
 function tempDir() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), "pidesk-mini-"));
+  return fs.mkdtempSync(path.join(os.tmpdir(), "cenacle-"));
 }
 
 function readLog(file) {

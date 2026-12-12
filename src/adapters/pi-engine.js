@@ -247,7 +247,7 @@ export function mapHistory(messages) {
 export class PiEngine {
   constructor(options = {}) {
     this.opts = {
-      name: "pidesk-mini",
+      name: "cenacle",
       cwd: process.cwd(),
       sessionDir: null,
       sessionFile: null,

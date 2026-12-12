@@ -431,7 +431,7 @@ export class WorkerRunner {
       try {
         await git(repoDir, ["rev-parse", "--git-dir"]);
       } catch {
-        const reason = `working folder ${repoDir} is not a git repository — board cards need one (point PIDESK_MINI_CWD at a repo)`;
+        const reason = `working folder ${repoDir} is not a git repository — board cards need one (point CENACLE_CWD at a repo)`;
         await this.board.setStatus(id, "failed", { failReason: reason });
         return { status: "failed", reason: "not-a-git-repo" };
       }
