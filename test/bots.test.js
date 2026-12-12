@@ -10,6 +10,13 @@ import { BotService, prepareRepo } from "../src/app/bot-service.js";
 const git = (cwd, args) =>
   execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
+test("the general director's prompt calls section bots directors of their board slice", () => {
+  const main = fs.readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
+  assert.match(main, /BOARD OWNERSHIP:/);
+  assert.match(main, /Section bots are directors, not executors/);
+  assert.match(main, /never tell the user that bots have no board/);
+});
+
 function tempRoot() {
   return fs.mkdtempSync(path.join(os.tmpdir(), "bot-root-"));
 }
