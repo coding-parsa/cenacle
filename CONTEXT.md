@@ -23,3 +23,7 @@ directors. The user never needs to know git exists.
 - Worker work is inspectable after the fact: per-card JSONL transcripts
   (worker-logs/) replay through ChatSession like chat history; the board
   shows live worker turn counts per card (2026-12-12).
+- Provider gateway rejections of request history (tool-call id format,
+  e.g. opencode-go 400s) get a plain-language notice next to the raw
+  error; bounded-retry re-sends render as muted retry lines, never as
+  fresh user bubbles (2026-12-12, from a prod incident).

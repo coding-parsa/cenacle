@@ -82,6 +82,32 @@ function modelSelectedEvent(message) {
 }
 
 /**
+ * Plain-language reading of the deterministic gateway rejections where the
+ * provider chokes on tool-call ids in the request history (observed live:
+ * opencode-go 400s after parallel tool calls, then "Missing
+ * function_call_output" on the failover model). The recovery is the same
+ * either way — retrying advances the router chain, a new chat starts clean —
+ * so say that instead of leaving the user with raw provider JSON.
+ */
+export function explainProviderError(text) {
+  const body = String(text || "");
+  if (/Missing function_call_output/.test(body)) {
+    return "The provider gateway lost track of a tool call in this session's history. Retrying advances to the next model in the chain; a new chat also clears it.";
+  }
+  if (/\b400\b/.test(body) && /invalid parameters|invalid_request_error|validation_error/.test(body)) {
+    return "The provider gateway rejected the whole request as invalid — often the same tool-call history format issue. Retrying advances to the next model; a new chat also clears it.";
+  }
+  return null;
+}
+
+function errorNotices(text) {
+  const notices = [{ type: "notice", level: "error", text: String(text || "provider error") }];
+  const explanation = explainProviderError(text);
+  if (explanation) notices.push({ type: "notice", level: "info", text: explanation });
+  return notices;
+}
+
+/**
  * Map one pi session event to domain events.
  * @param {object} record
  * @returns {object[]}
@@ -109,7 +135,7 @@ export function mapSessionEvent(record) {
       else if (update.type === "thinking_delta") events.push({ type: "thinking_delta", index, text: update.delta });
       else if (update.type === "thinking_end") events.push({ type: "thinking_end", index, text: update.content });
       else if (update.type === "error") {
-        events.push({ type: "notice", level: "error", text: String(update.error || update.reason || "provider error") });
+        events.push(...errorNotices(update.error || update.reason || "provider error"));
       }
       break;
     }
@@ -136,7 +162,7 @@ export function mapSessionEvent(record) {
       const selected = modelSelectedEvent(message);
       if (selected) events.push(selected);
       if (message.stopReason === "error") {
-        events.push({ type: "notice", level: "error", text: message.errorMessage || "model error" });
+        events.push(...errorNotices(message.errorMessage || "model error"));
       } else if (message.stopReason === "aborted") {
         events.push({ type: "notice", level: "warning", text: "aborted" });
       }
@@ -159,7 +185,7 @@ export function mapSessionEvent(record) {
       });
       break;
     case "auto_retry_end":
-      if (!record.success) events.push({ type: "notice", level: "error", text: record.finalError || "retry failed" });
+      if (!record.success) events.push(...errorNotices(record.finalError || "retry failed"));
       break;
     case "compaction_start":
       events.push({ type: "notice", level: "info", text: `compaction (${record.reason})` });

@@ -116,6 +116,10 @@ export function blockView(block, now = Date.now(), role = null) {
     return view;
   }
   if (block.kind === "steer") return { kind: "steer", text: block.text };
+  if (block.kind === "retry") {
+    const text = String(block.text || "");
+    return { kind: "retry", text: text.length > 120 ? `${text.slice(0, 120)}…` : text };
+  }
   if (block.kind === "thinking") {
     return { kind: "thinking", text: block.text, label: block.done ? "thinking" : "thinking…" };
   }

@@ -47,6 +47,7 @@ function paintBlock(block) {
     return el("div", "text", block.text);
   }
   if (block.kind === "steer") return el("div", "text steer", `↪ ${block.text}`);
+  if (block.kind === "retry") return el("div", "text retry", `↻ retry: ${block.text}`);
   if (block.kind === "thinking") {
     const details = el("details", "thinking");
     details.append(el("summary", null, block.label), el("div", "thinking-body", block.text));

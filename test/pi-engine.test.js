@@ -391,6 +391,37 @@ test("model events fall back to responseModel and stay silent without any model"
   );
 });
 
+test("gateway history-rejection errors get a plain-language explanation notice", () => {
+  const missing = mapSessionEvent({
+    type: "message_end",
+    message: {
+      role: "assistant", provider: "opencode-go", model: "muse-ember-1.1-free", stopReason: "error",
+      errorMessage: "opencode-go API error (400): {\"message\":\"Missing function_call_output for call_id 'call_x_fc_y'\"}",
+      content: [],
+    },
+  });
+  const explanations = missing.filter((e) => e.type === "notice" && e.level === "info");
+  assert.equal(explanations.length, 1);
+  assert.match(explanations[0].text, /tool call.*history|gateway/i);
+  assert.match(explanations[0].text, /next model|new chat/i);
+
+  const generic = mapSessionEvent({
+    type: "message_end",
+    message: {
+      role: "assistant", provider: "opencode-go", model: "muse-ember-1.1-free", stopReason: "error",
+      errorMessage: "opencode-go API error (400): {\"message\":\"The request contains invalid parameters.\",\"type\":\"invalid_request_error\"}",
+      content: [],
+    },
+  });
+  assert.equal(generic.filter((e) => e.type === "notice" && e.level === "info").length, 1);
+
+  const quota = mapSessionEvent({
+    type: "message_end",
+    message: { role: "assistant", provider: "opencode-go", model: "m", stopReason: "error", errorMessage: "429 quota exceeded", content: [] },
+  });
+  assert.equal(quota.filter((e) => e.type === "notice").length, 1); // only the error itself, no explanation
+});
+
 test("mapHistory pairs a tool result with its call", () => {
   const events = mapHistory([
     { role: "assistant", content: [{ type: "toolCall", id: "t1", name: "bash", arguments: {} }] },

@@ -79,6 +79,32 @@ test("self_ui_snapshot mirrors what the user sees, board and sessions included",
   assert.match(out, /t1/);
 });
 
+test("self_ui_snapshot surfaces error notices from beyond the last few messages", async () => {
+  const tools = setup(async (url) => {
+    const u = String(url);
+    if (u.endsWith("/api/state")) {
+      return jsonResponse(200, {
+        status: "idle",
+        messages: [
+          { role: "user", blocks: [{ kind: "text", text: "hi" }] },
+          { role: "system", blocks: [{ kind: "notice", level: "error", text: "provider exploded (400)" }] },
+          { role: "assistant", blocks: [{ kind: "text", text: "working on it" }] },
+          { role: "user", blocks: [{ kind: "text", text: "again" }] },
+          { role: "assistant", blocks: [{ kind: "text", text: "more" }] },
+          { role: "user", blocks: [{ kind: "text", text: "این ارور ها چی بود؟" }] },
+        ],
+        queue: { steering: [], followUp: [] },
+      });
+    }
+    if (u.endsWith("/api/board")) return jsonResponse(200, { cards: [] });
+    if (u.endsWith("/api/bots")) return jsonResponse(200, { bots: [] });
+    if (u.endsWith("/api/sessions")) return jsonResponse(200, { sessions: [] });
+    return jsonResponse(404, {});
+  });
+  const out = textOf(await tools.get("self_ui_snapshot").execute("c1", {}));
+  assert.match(out, /\[error\] provider exploded \(400\)/);
+});
+
 test("self_status survives a dead harness API by reporting hardware anyway", async () => {
   const tools = setup(async () => {
     throw new Error("ECONNREFUSED");

@@ -134,7 +134,7 @@ export class BotService {
     const effectiveIdentity =
       identity && String(identity).trim()
         ? String(identity)
-        : `You are ${name}, the director of ${resolved}. You plan work in this repo into board cards (they run in this repo by default), run them with the board tools, and report results honestly. You never edit files yourself — workers do. If a card fails, report it; do not retry the same card more than once.`;
+        : `You are ${name}, the director of ${resolved}. You plan work in this repo into board cards (they run in this repo by default), run them with the board tools, and report results honestly. You never edit files yourself — workers do. If a card fails, report it; do not retry the same card more than once. If the user asks about errors in this chat, check self_ui_snapshot first and answer from what it shows.`;
     const bot = await this.store.createBot({ name, path: resolved, identity: effectiveIdentity });
     try {
       const prepared = await prepareRepo(resolved, bot.name);

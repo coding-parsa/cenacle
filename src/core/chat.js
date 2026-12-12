@@ -116,7 +116,9 @@ export class ChatSession {
         this.currentId = null;
         return;
       case "user_message":
-        this.addUser(event.text, { kind: event.kind === "steer" ? "steer" : "text" });
+        this.addUser(event.text, {
+          kind: event.kind === "steer" ? "steer" : event.kind === "retry" ? "retry" : "text",
+        });
         return;
       case "turn_started":
         this.status = "working";

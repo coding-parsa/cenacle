@@ -86,6 +86,14 @@ test("tools without call ids stay distinct and pair with their ends in order", (
   assert.equal(s.snapshot().messages.at(-1).blocks.filter((b) => b.kind === "tool").length, 2);
 });
 
+test("a retry-delivered user message keeps its retry kind in the transcript", () => {
+  const s = session();
+  s.apply({ type: "user_message", text: "do it" });
+  s.apply({ type: "user_message", text: "do it", kind: "retry" });
+  const kinds = s.snapshot().messages.filter((m) => m.role === "user").map((m) => m.blocks[0].kind);
+  assert.deepEqual(kinds, ["text", "retry"]);
+});
+
 test("turn_started means working and settled returns to idle and closes blocks", () => {
   const s = session();
   s.apply({ type: "turn_started" });

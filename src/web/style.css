@@ -145,6 +145,7 @@ button:hover { border-color: var(--accent); }
 .message { display: flex; flex-direction: column; gap: 6px; }
 .message.user { align-items: flex-end; }
 .message.user .text.steer { border-style: dashed; color: var(--warn); }
+.message.user .text.retry { color: var(--dim); font-size: 12px; border-style: dashed; }
 .message.user .text {
   background: var(--panel);
   border: 1px solid var(--line);

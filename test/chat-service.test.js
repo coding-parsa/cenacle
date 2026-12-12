@@ -302,6 +302,17 @@ test("narration text_end does not disarm the retry for a later provider error", 
   assert.equal(prompts, 2);
 });
 
+test("a retry re-send is delivered marked retry, not as a fresh user message", async () => {
+  const { engine, service } = make();
+  await service.prompt("do the thing"); // the fake engine delivers it as a user_message
+  engine.emit({ type: "notice", level: "error", text: "boom" });
+  await service.retryPromise; // retry re-prompt goes out with retrying armed; the fake delivers it too
+  const userBlocks = service.snapshot().messages
+    .filter((m) => m.role === "user")
+    .flatMap((m) => m.blocks);
+  assert.deepEqual(userBlocks.map((b) => b.kind), ["text", "retry"]);
+});
+
 test("an engine crash notice does not trigger a prompt retry", async () => {
   const { engine, service } = make();
   await service.prompt("do the thing");

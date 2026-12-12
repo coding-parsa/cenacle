@@ -160,6 +160,14 @@ test("a running tool says running, a finished one carries its duration", () => {
   assert.equal(failed.open, true);
 });
 
+test("a retry re-send renders truncated, never as a fresh user bubble", () => {
+  const long = blockView({ kind: "retry", text: "x".repeat(300) });
+  assert.equal(long.kind, "retry");
+  assert.ok(long.text.length < 300);
+  assert.match(long.text, /…$/);
+  assert.equal(blockView({ kind: "retry", text: "do it" }).text, "do it");
+});
+
 test("a steer block renders as its own kind", () => {
   assert.deepEqual(blockView({ kind: "steer", text: "turn left" }), { kind: "steer", text: "turn left" });
 });

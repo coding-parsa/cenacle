@@ -48,7 +48,10 @@ export class ChatService {
     // (message_start). If we sent it as a steer, mark it as one.
     if (event.type === "user_message") {
       const at = this.pendingSteers.indexOf(event.text);
-      event = { ...event, kind: at >= 0 ? "steer" : event.kind };
+      // A retry re-send is our own echo of the prompt, not a new thing the
+      // user said: mark it so the UI renders it muted instead of a fresh bubble.
+      const isRetry = this.retrying && at < 0;
+      event = { ...event, kind: at >= 0 ? "steer" : isRetry ? "retry" : event.kind };
       if (at >= 0) this.pendingSteers.splice(at, 1);
       if (this.retrying) {
         this.retrying = false;

@@ -107,8 +107,11 @@ export default function selfTools(pi) {
       const lines = [];
       if (state) {
         lines.push(`chat: ${state.status} (${state.messages?.length || 0} messages), queue: ${state.queue?.steering?.length || 0} steer + ${state.queue?.followUp?.length || 0} follow-up`);
-        for (const message of (state.messages || []).slice(-3)) {
-          const text = (message.blocks || []).map((b) => b.text || b.output || "").join("").slice(0, 160);
+        for (const message of (state.messages || []).slice(-8)) {
+          const text = (message.blocks || [])
+            .map((b) => (b.kind === "notice" ? `[${b.level || "notice"}] ${b.text || ""}` : b.text || b.output || ""))
+            .join("")
+            .slice(0, 240);
           if (text) lines.push(`  ${message.role}: ${text}`);
         }
       } else {
