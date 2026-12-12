@@ -80,6 +80,7 @@ test("the general bot is listed synthetically, never stored, and cannot be dupli
   await assert.rejects(() => service.send("__general", "hi"), /main chat/);
   await assert.rejects(() => service.transcript("__general"), /main chat/);
   await assert.rejects(() => service.headSha("__general"), /main chat/);
+  await assert.rejects(() => service.newBotSession("__general"), /main chat/);
 
   const alpha = await service.addBot({ name: "alpha", path: path.join(root, "alpha") });
   assert.equal(service.listBots().length, 1);
@@ -119,6 +120,11 @@ class StubEngine {
   async switchSession(file) {
     this.switchedTo = file;
     this.behavior.historyEvents = this.behavior.switchedHistory || [];
+    return { cancelled: false };
+  }
+  async newSession() {
+    this.newCalls = (this.newCalls || 0) + 1;
+    this.behavior.historyEvents = [];
     return { cancelled: false };
   }
   async stop() {}
@@ -270,6 +276,33 @@ test("a cancelled session switch keeps the current conversation and transcript",
   const result = await service.switchBotSession(bot.id, "/s/elsewhere.jsonl");
   assert.equal(result.cancelled, true);
   assert.deepEqual(textsOf(result.snapshot), ["current hello", "current hi"]);
+});
+
+test("newBotSession starts a fresh empty conversation; busy refused; cancelled keeps current", async () => {
+  const root = tempRoot();
+  const behavior = { historyEvents: hist("old hello", "old hi") };
+  const { service, engineFor } = stubService(root, behavior);
+  const bot = await service.addBot({ name: "alpha", path: path.join(root, "alpha") });
+  assert.deepEqual(textsOf(await service.transcript(bot.id)), ["old hello", "old hi"]);
+
+  // fresh chat: transcript reset, and the engine really got new_session
+  const fresh = await service.newBotSession(bot.id);
+  assert.equal(fresh.cancelled, false);
+  assert.deepEqual(textsOf(fresh.snapshot), []);
+  assert.equal(engineFor("alpha").newCalls, 1);
+  assert.deepEqual(textsOf(await service.transcript(bot.id)), []); // stays empty, history not resurrected
+
+  // busy bot refuses (like a session switch)
+  engineFor("alpha").isStreaming = true;
+  await assert.rejects(() => service.newBotSession(bot.id), /busy/);
+  engineFor("alpha").isStreaming = false;
+
+  // pi cancelling (e.g. extension dialog) keeps the current conversation
+  await engineFor("alpha").prompt("again hello"); // a live exchange in the fresh session
+  engineFor("alpha").newSession = async () => ({ cancelled: true });
+  const kept = await service.newBotSession(bot.id);
+  assert.equal(kept.cancelled, true);
+  assert.deepEqual(textsOf(kept.snapshot), ["again hello", "heard: again hello"]);
 });
 
 test("transcript reads return live progress without queueing behind an in-flight exchange", async () => {

@@ -417,6 +417,33 @@ test("bot sessions endpoints list and switch a bot's conversations", async () =>
   await server.stop();
 });
 
+test("POST /api/bots/:id/sessions/new starts a fresh bot conversation", async () => {
+  const calls = [];
+  const fakeBots = {
+    async newBotSession(id) {
+      calls.push(id);
+      if (id === "busy1") throw new Error("bot alpha is busy — wait for its reply");
+      return { cancelled: false, snapshot: { status: "idle", messages: [] } };
+    },
+  };
+  const { server, url } = await makeServer(fakeService(), { bots: fakeBots });
+  const fresh = await fetch(`${url}/api/bots/b1/sessions/new`, { method: "POST" });
+  assert.equal(fresh.status, 200);
+  const body = await fresh.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.cancelled, false);
+  assert.deepEqual(body.messages, []);
+  assert.deepEqual(calls, ["b1"]);
+
+  assert.equal((await fetch(`${url}/api/bots/busy1/sessions/new`, { method: "POST" })).status, 409);
+  assert.equal((await fetch(`${url}/api/bots/b1/sessions/new`)).status, 405);
+  await server.stop();
+
+  const bare = await makeServer(fakeService());
+  assert.equal((await fetch(`${bare.url}/api/bots/b1/sessions/new`, { method: "POST" })).status, 404);
+  await bare.server.stop();
+});
+
 test("a section bot's cards are confined to its section of the repo", async () => {
   const sectionBot = { id: "b2", name: "abcezam/lms", path: "/repo/src/lms", root: "/repo" };
   const fakeBots = {

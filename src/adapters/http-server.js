@@ -288,6 +288,29 @@ export function createHttpServer({
         return sendJson(res, /busy/.test(err.message) ? 409 : 400, { error: err.message });
       }
     }
+    const botSessionNewMatch = pathname.match(/^\/api\/bots\/([^/]+)\/sessions\/new$/);
+    if (botSessionNewMatch) {
+      if (req.method !== "POST") return methodNotAllowed(res, "POST");
+      if (!bots || typeof bots.newBotSession !== "function") return sendJson(res, 404, { error: "bot sessions unavailable" });
+      let id;
+      try {
+        id = decodeURIComponent(botSessionNewMatch[1]);
+      } catch {
+        return sendJson(res, 400, { error: "malformed bot id" });
+      }
+      try {
+        const result = await bots.newBotSession(id);
+        const snapshot = result?.snapshot || result || {};
+        return sendJson(res, 200, {
+          ok: true,
+          cancelled: !!result?.cancelled,
+          status: snapshot.status || "idle",
+          messages: snapshot.messages || [],
+        });
+      } catch (err) {
+        return sendJson(res, /busy/.test(err.message) ? 409 : 400, { error: err.message });
+      }
+    }
     const botSendMatch = pathname.match(/^\/api\/bots\/([^/]+)\/send$/);
     if (botSendMatch) {
       if (req.method !== "POST") return methodNotAllowed(res, "POST");

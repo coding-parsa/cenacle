@@ -826,6 +826,7 @@ async function loadBotSessions(force = false) {
       }
       currentBotSessionFile = session.file;
       if (switched) paintBotMessages(switched.messages || []);
+      await loadBotTranscript(); // sequenced read beats any pre-switch poll still in flight
       await loadBotSessions(true);
       document.getElementById("bot-main-input").focus();
     });
@@ -877,6 +878,32 @@ async function openBot(bot) {
   await loadBots();
   document.getElementById("bot-main-input").focus();
 }
+
+document.getElementById("bot-new-session").addEventListener("click", async () => {
+  const id = currentBotId;
+  if (!id) return;
+  if (!window.confirm("Start a fresh chat with this bot? The current conversation stays in its Sessions list.")) return;
+  botViewGeneration += 1; // invalidate any in-flight transcript paint from the old conversation
+  const res = await fetch(`/api/bots/${encodeURIComponent(id)}/sessions/new`, { method: "POST" }).catch(() => null);
+  if (currentBotId !== id) return;
+  if (!res || !res.ok) {
+    await loadBotTranscript(); // e.g. 409 busy: stay on the current conversation
+    return;
+  }
+  const data = await res.json().catch(() => null);
+  if (data?.cancelled) {
+    await loadBotTranscript(); // pi stayed put: keep the current conversation
+    return;
+  }
+  currentBotSessionFile = null;
+  optimisticBotText = null;
+  if (data) paintBotMessages(data.messages || []);
+  // A transcript poll that started before the reset can still land after
+  // this paint with the old snapshot; a fresh sequenced read wins by seq.
+  await loadBotTranscript();
+  await loadBotSessions(true);
+  document.getElementById("bot-main-input").focus();
+});
 
 document.getElementById("bot-main-form").addEventListener("submit", async (event) => {
   event.preventDefault();

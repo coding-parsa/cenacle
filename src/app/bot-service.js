@@ -247,6 +247,33 @@ export class BotService {
     });
   }
 
+  /** Start a fresh pi conversation for the bot (the old one stays on disk in its session files). */
+  async newBotSession(idOrName) {
+    this.assertNotGeneral(idOrName);
+    const bot = this.store.getBot(idOrName);
+    return this.serialized(bot, async () => {
+      const engine = this.engineFor(bot);
+      if (engine.isStreaming) {
+        throw new BotError(`bot ${bot.name} is busy — wait for its reply before starting a new chat`);
+      }
+      if (typeof engine.newSession !== "function") {
+        throw new BotError(`bot ${bot.name} cannot start a new session`);
+      }
+      await engine.start().catch(() => {});
+      const result = await engine.newSession();
+      const wrapper = this.sessionFor(bot);
+      if (result?.cancelled) {
+        // pi stayed on the current session: keep its transcript as-is.
+        await this.loadHistory(bot);
+        return { cancelled: true, snapshot: wrapper.chat.snapshot() };
+      }
+      wrapper.chat = new ChatSession({ maxMessages: 200 });
+      wrapper.loaded = false;
+      await this.loadHistory(bot);
+      return { cancelled: false, snapshot: wrapper.chat.snapshot() };
+    });
+  }
+
   assertAllowed(rawPath) {
     const resolved = path.resolve(String(rawPath || ""));
     // resolve symlinks of the nearest existing ancestor, then re-append the rest

@@ -19,7 +19,10 @@ the lifecycle: allowed roots, git init, identity).
   its sessions; switching is peer-to-peer tabs (general is a tab, not a
   home), the last opened bot is restored on reload, and transcript
   reads bypass the send queue once loaded so replies stream in live
-  (optimistic send bubble + 1s poll).
+  (optimistic send bubble + 1s poll). The bot view header carries a
+  "new chat" button (POST /api/bots/:id/sessions/new) — the main
+  header's new-session button is hidden in bot mode and there was no
+  per-bot reset before it (2026-12-12).
 - Monorepo section bots: a bot may live in a subfolder of a bigger repo;
   it records the repo `root` separately from its folder `path`, chats
   from its folder but executes cards at the root with repo-relative
