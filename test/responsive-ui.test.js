@@ -52,6 +52,12 @@ test("attack pass: model dropdown opens upward on short screens; long tokens wra
   assert.match(css, /\.main-col > \* \{ min-width: 0; \}/); // no min-content chain can widen the column
 });
 
+test("attack55: fresh bot session is not highlighted as an old one; new-chat button shares the tab row", () => {
+  assert.match(app, /let botFreshSession = false/);
+  assert.match(app, /botFreshSession \? null/); // no file is active while the fresh chat has no file yet
+  assert.match(css, /\.bot-tabs \{ flex: 1 1 0%/); // basis 0: tabs shrink/scroll instead of wrapping the button to its own row
+});
+
 test("small screens stack controls and keep targets tappable", () => {
   assert.match(css, /@media \(max-width: 640px\)/);
   assert.match(css, /@media \(max-width: 420px\)/);
