@@ -221,11 +221,57 @@ export function createHttpServer({
     }
     const botHistoryMatch = pathname.match(/^\/api\/bots\/([^/]+)$/);
     if (botHistoryMatch && req.method === "GET") {
-      if (!bots) return sendJson(res, 404, { error: "bots unavailable" });
+      if (!bots || typeof bots.transcript !== "function") return sendJson(res, 404, { error: "bots unavailable" });
       try {
-        return sendJson(res, 200, bots.transcript(decodeURIComponent(botHistoryMatch[1])));
+        return sendJson(res, 200, await bots.transcript(decodeURIComponent(botHistoryMatch[1])));
       } catch (err) {
         return sendJson(res, 404, { error: err.message });
+      }
+    }
+    const botSessionsMatch = pathname.match(/^\/api\/bots\/([^/]+)\/sessions$/);
+    if (botSessionsMatch) {
+      if (req.method !== "GET") return methodNotAllowed(res, "GET");
+      if (!bots || typeof bots.listBotSessions !== "function") return sendJson(res, 404, { error: "bot sessions unavailable" });
+      let id;
+      try {
+        id = decodeURIComponent(botSessionsMatch[1]);
+      } catch {
+        return sendJson(res, 400, { error: "malformed bot id" });
+      }
+      try {
+        return sendJson(res, 200, { sessions: await bots.listBotSessions(id) });
+      } catch (err) {
+        return sendJson(res, 404, { error: err.message });
+      }
+    }
+    const botSessionSwitchMatch = pathname.match(/^\/api\/bots\/([^/]+)\/sessions\/switch$/);
+    if (botSessionSwitchMatch) {
+      if (req.method !== "POST") return methodNotAllowed(res, "POST");
+      if (!bots || typeof bots.switchBotSession !== "function") return sendJson(res, 404, { error: "bot sessions unavailable" });
+      let id;
+      try {
+        id = decodeURIComponent(botSessionSwitchMatch[1]);
+      } catch {
+        return sendJson(res, 400, { error: "malformed bot id" });
+      }
+      let body;
+      try {
+        body = await readJson(req, bodyLimit);
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.message });
+      }
+      if (!body.file || typeof body.file !== "string") return sendJson(res, 400, { error: "file is required" });
+      try {
+        const result = await bots.switchBotSession(id, body.file);
+        const snapshot = result?.snapshot || result || {};
+        return sendJson(res, 200, {
+          ok: true,
+          cancelled: !!result?.cancelled,
+          status: snapshot.status || "idle",
+          messages: snapshot.messages || [],
+        });
+      } catch (err) {
+        return sendJson(res, /busy/.test(err.message) ? 409 : 400, { error: err.message });
       }
     }
     const botSendMatch = pathname.match(/^\/api\/bots\/([^/]+)\/send$/);

@@ -573,22 +573,81 @@ document.addEventListener("keydown", (event) => {
 });
 
 let currentBotId = null;
+let currentBotSessionFile = null;
+let botSessionSignature = "";
+
+function paintBotMessages(messages) {
+  const logEl = document.getElementById("bot-chat-log");
+  logEl.replaceChildren();
+  if (!messages || !messages.length) {
+    logEl.append(el("div", "card-branch", "No messages yet — say hello below."));
+    return;
+  }
+  for (const message of messages) {
+    const view = messageView(message);
+    const row = el("article", `message ${view.role} bot-msg`);
+    for (const block of view.blocks) {
+      const node = paintBlock(block);
+      if (node) row.append(node);
+    }
+    logEl.append(row);
+  }
+  logEl.scrollTop = logEl.scrollHeight;
+}
 
 async function loadBotTranscript() {
-  if (!currentBotId) return;
-  const response = await fetch(`/api/bots/${encodeURIComponent(currentBotId)}`).catch(() => null);
-  if (!response || !response.ok) return;
+  const id = currentBotId;
+  if (!id) return;
+  const response = await fetch(`/api/bots/${encodeURIComponent(id)}`).catch(() => null);
+  if (!response || !response.ok || currentBotId !== id) return;
   const data = await response.json().catch(() => null);
-  const log = document.getElementById("bot-chat-log");
-  log.replaceChildren();
-  for (const message of (data && data.messages) || []) {
-    for (const block of message.blocks || []) {
-      if (block.kind === "text" && block.text) {
-        log.append(el("div", `director-msg ${message.role}`, block.text));
-      } else if (block.kind === "tool") {
-        log.append(el("div", "card-branch", `${block.name} · ${block.status}`));
+  if (currentBotId !== id || !data) return;
+  paintBotMessages(data.messages || []);
+}
+
+/** The bot's conversation files, newest first; clicking one opens that chat. */
+async function loadBotSessions(force = false) {
+  const id = currentBotId;
+  if (!id) return;
+  const response = await fetch(`/api/bots/${encodeURIComponent(id)}/sessions`).catch(() => null);
+  if (!response || !response.ok || currentBotId !== id) return;
+  const data = await response.json().catch(() => null);
+  if (currentBotId !== id || !data) return;
+  const sessions = data.sessions || [];
+  const signature = sessions.map((s) => `${s.file}:${s.messages}:${s.mtime}`).join("|");
+  if (!force && signature === botSessionSignature) return;
+  botSessionSignature = signature;
+  document.getElementById("bot-sessions").hidden = !sessions.length;
+  const list = document.getElementById("bot-session-list");
+  list.replaceChildren();
+  const activeFile = currentBotSessionFile || sessions[0]?.file || null;
+  for (const session of sessions) {
+    const label = session.name || session.id || session.file;
+    const when = session.mtime ? new Date(session.mtime).toLocaleString() : "";
+    const item = el(
+      "li",
+      `session-row bot-session-row${session.file === activeFile ? " active" : ""}`,
+      `${label} · ${session.messages} msgs${when ? ` · ${when}` : ""}`,
+    );
+    item.title = session.file;
+    item.addEventListener("click", async () => {
+      const res = await fetch(`/api/bots/${encodeURIComponent(id)}/sessions/switch`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ file: session.file }),
+      }).catch(() => null);
+      if (currentBotId !== id) return;
+      if (!res || !res.ok) {
+        await loadBotTranscript(); // e.g. 409 busy: stay on the current conversation
+        return;
       }
-    }
+      const switched = await res.json().catch(() => null);
+      currentBotSessionFile = session.file;
+      if (switched) paintBotMessages(switched.messages || []);
+      await loadBotSessions(true);
+      document.getElementById("bot-chat-input").focus();
+    });
+    list.append(item);
   }
 }
 
@@ -605,6 +664,7 @@ document.getElementById("bot-chat-form").addEventListener("submit", async (event
     body: JSON.stringify({ message }),
   }).catch(() => null);
   await loadBotTranscript();
+  await loadBotSessions(true);
 });
 
 async function loadBots() {
@@ -659,6 +719,8 @@ async function loadBots() {
     const row = botRow(general, { general: true });
     row.addEventListener("click", () => {
       currentBotId = null;
+      currentBotSessionFile = null;
+      botSessionSignature = "";
       document.getElementById("bot-chat").hidden = true;
       log.scrollTop = log.scrollHeight;
       input.focus();
@@ -672,10 +734,14 @@ async function loadBots() {
     const row = botRow(bot);
     row.addEventListener("click", async () => {
       currentBotId = bot.id;
+      currentBotSessionFile = null; // default: the bot's newest conversation
+      botSessionSignature = "";
       document.getElementById("bot-chat").hidden = false;
       document.getElementById("bot-chat-head").textContent = `${bot.name} — ${bot.path}`;
+      await loadBotSessions(true);
       await loadBotTranscript();
       await loadBots();
+      document.getElementById("bot-chat-input").focus();
     });
     list.append(row);
   }
@@ -711,7 +777,10 @@ document.getElementById("board-filter").addEventListener("change", loadBoard);
 loadBoard();
 setInterval(() => {
   loadBoard();
-  if (currentBotId) loadBotTranscript();
+  if (currentBotId) {
+    loadBotTranscript();
+    loadBotSessions();
+  }
   if (openCardId) refreshCardActivity();
 }, 3000);
 

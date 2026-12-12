@@ -113,15 +113,95 @@ export class BotService {
     }
   }
 
-  transcript(idOrName) {
+  sessionFor(bot) {
+    let wrapper = this.transcripts.get(bot.id);
+    if (!wrapper) {
+      wrapper = { chat: new ChatSession({ maxMessages: 200 }), loaded: false };
+      this.transcripts.set(bot.id, wrapper);
+    }
+    return wrapper;
+  }
+
+  /** Serialize sends, history loads and session switches per bot (one live pi session each). */
+  serialized(bot, fn) {
+    const previous = this.sendChains.get(bot.id) || Promise.resolve();
+    const run = previous.then(fn);
+    this.sendChains.set(bot.id, run.catch(() => {}));
+    return run;
+  }
+
+  /**
+   * Replay pi's persisted history into the transcript once. The in-memory
+   * chat only exists since this process started; without this, reopening a
+   * bot after a restart shows an empty panel even though the conversation
+   * is on disk. History replaces live-applied state (pi's get_messages
+   * includes just-finished turns), so nothing duplicates.
+   */
+  async loadHistory(bot) {
+    const wrapper = this.sessionFor(bot);
+    if (wrapper.loaded) return;
+    const engine = this.engineFor(bot);
+    if (typeof engine.history !== "function") {
+      wrapper.loaded = true; // test doubles without history: live chat is all there is
+      return;
+    }
+    let events;
+    try {
+      await engine.start();
+      events = await engine.history();
+    } catch {
+      return; // pi not up yet: stay unloaded and retry on the next read
+    }
+    wrapper.loaded = true;
+    if (!events.length) return;
+    const fresh = new ChatSession({ maxMessages: 200 });
+    for (const event of events) fresh.apply(event);
+    wrapper.chat = fresh;
+  }
+
+  async transcript(idOrName) {
     this.assertNotGeneral(idOrName);
     const bot = this.store.getBot(idOrName);
-    let session = this.transcripts.get(bot.id);
-    if (!session) {
-      session = new ChatSession({ maxMessages: 200 });
-      this.transcripts.set(bot.id, session);
-    }
-    return session.snapshot();
+    await this.serialized(bot, () => this.loadHistory(bot));
+    return this.sessionFor(bot).chat.snapshot();
+  }
+
+  /** Conversation files pi has for this bot, newest first (read from disk, no engine start). */
+  async listBotSessions(idOrName) {
+    this.assertNotGeneral(idOrName);
+    const bot = this.store.getBot(idOrName);
+    const engine = this.engineFor(bot);
+    if (typeof engine.listSessions !== "function") return [];
+    const sessions = await engine.listSessions();
+    return (sessions || []).map((s) => ({
+      file: s.file,
+      id: s.id || null,
+      name: s.name || null,
+      messages: s.messages || 0,
+      mtime: s.mtime || 0,
+    }));
+  }
+
+  /** Switch the bot's live pi session to another conversation file and return its transcript. */
+  async switchBotSession(idOrName, file) {
+    this.assertNotGeneral(idOrName);
+    const bot = this.store.getBot(idOrName);
+    return this.serialized(bot, async () => {
+      const engine = this.engineFor(bot);
+      if (engine.isStreaming) {
+        throw new BotError(`bot ${bot.name} is busy — wait for its reply before switching sessions`);
+      }
+      if (typeof engine.switchSession !== "function") {
+        throw new BotError(`bot ${bot.name} cannot switch sessions`);
+      }
+      await engine.start().catch(() => {});
+      const result = await engine.switchSession(file); // validates the file stays inside the bot's session dir
+      const wrapper = this.sessionFor(bot);
+      wrapper.chat = new ChatSession({ maxMessages: 200 });
+      wrapper.loaded = false;
+      await this.loadHistory(bot);
+      return { cancelled: !!result?.cancelled, snapshot: wrapper.chat.snapshot() };
+    });
   }
 
   assertAllowed(rawPath) {
@@ -207,12 +287,8 @@ export class BotService {
       tier: "standard",
     });
     this.engines.set(bot.id, engine);
-    let session = this.transcripts.get(bot.id);
-    if (!session) {
-      session = new ChatSession({ maxMessages: 200 });
-      this.transcripts.set(bot.id, session);
-    }
-    engine.onEvent((event) => session.apply(event));
+    this.sessionFor(bot); // ensure the wrapper exists before events land
+    engine.onEvent((event) => this.sessionFor(bot).chat.apply(event));
     return engine;
   }
 
@@ -224,10 +300,7 @@ export class BotService {
     }
     // One in-flight exchange per bot: settled events are broadcast, so two
     // concurrent sends would resolve each other with the wrong reply.
-    const previous = this.sendChains.get(bot.id) || Promise.resolve();
-    const run = previous.then(() => this.exchange(bot, message));
-    this.sendChains.set(bot.id, run.catch(() => {}));
-    return run;
+    return this.serialized(bot, () => this.exchange(bot, message));
   }
 
   async exchange(bot, message) {

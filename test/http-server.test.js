@@ -353,6 +353,67 @@ test("bots endpoint includes the general bot only when the service offers one", 
   await bare.server.stop();
 });
 
+test("bot sessions endpoints list and switch a bot's conversations", async () => {
+  const calls = [];
+  const fakeBots = {
+    listBots: () => [{ id: "b1", name: "alpha", path: "/tmp/alpha" }],
+    async transcript(id) {
+      calls.push(["transcript", id]);
+      return { status: "idle", messages: [{ role: "user", blocks: [{ kind: "text", text: "hi" }] }], queue: { steering: [], followUp: [] } };
+    },
+    async listBotSessions(id) {
+      calls.push(["sessions", id]);
+      if (id === "nope") throw new Error("bot not found: nope");
+      return [{ file: "/s/a.jsonl", id: "a", name: "Alpha", messages: 3, mtime: 1 }];
+    },
+    async switchBotSession(id, file) {
+      calls.push(["switch", id, file]);
+      if (file === "/s/busy.jsonl") throw new Error("bot alpha is busy — wait for its reply");
+      return { status: "idle", messages: [{ role: "user", blocks: [{ kind: "text", text: "switched" }] }], queue: { steering: [], followUp: [] } };
+    },
+    async send() {
+      return "ok";
+    },
+  };
+  const { server, url } = await makeServer(fakeService(), { bots: fakeBots });
+
+  const transcript = await (await fetch(`${url}/api/bots/b1`)).json();
+  assert.equal(transcript.messages[0].blocks[0].text, "hi");
+
+  const sessions = await (await fetch(`${url}/api/bots/b1/sessions`)).json();
+  assert.equal(sessions.sessions[0].file, "/s/a.jsonl");
+  assert.equal((await fetch(`${url}/api/bots/nope/sessions`)).status, 404);
+
+  const switched = await fetch(`${url}/api/bots/b1/sessions/switch`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ file: "/s/a.jsonl" }),
+  });
+  assert.equal(switched.status, 200);
+  assert.equal((await switched.json()).messages[0].blocks[0].text, "switched");
+
+  const missing = await fetch(`${url}/api/bots/b1/sessions/switch`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  assert.equal(missing.status, 400);
+  await missing.text();
+
+  const busy = await fetch(`${url}/api/bots/b1/sessions/switch`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ file: "/s/busy.jsonl" }),
+  });
+  assert.equal(busy.status, 409);
+  await busy.text();
+
+  assert.equal((await fetch(`${url}/api/bots/b1/sessions`, { method: "POST" })).status, 405);
+  assert.equal((await fetch(`${url}/api/bots/b1/sessions/switch`)).status, 405);
+  assert.deepEqual(calls[0], ["transcript", "b1"]);
+  await server.stop();
+});
+
 test("new-session clears the board unless a card is running", async () => {
   const service = fakeService();
   let news = 0;

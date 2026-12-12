@@ -9,6 +9,10 @@ the lifecycle: allowed roots, git init, identity).
 - Identity is assigned at creation (explicit, or a director-of-this-repo
   default) — a bot is a role, not just a folder.
 - Names and paths are unique; the same folder cannot be two bots.
+- Bot transcripts reload pi's persisted session history on first read
+  after a restart (serialized with sends, loaded once, replaces live
+  state); per-bot session files can be listed and switched to from the
+  UI, and a busy bot refuses the switch (2026-12-12).
 - The general bot (director of directors) heads every listing but is NOT
   stored: it is the main chat session. `__general` cannot be messaged,
   given cards, or re-added at its path/name — those fail with a pointer

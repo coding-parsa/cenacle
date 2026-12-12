@@ -78,13 +78,121 @@ test("the general bot is listed synthetically, never stored, and cannot be dupli
 
   await assert.rejects(() => service.addBot({ name: "dupe", path: generalPath }), /general/);
   await assert.rejects(() => service.send("__general", "hi"), /main chat/);
-  assert.throws(() => service.transcript("__general"), /main chat/);
+  await assert.rejects(() => service.transcript("__general"), /main chat/);
   await assert.rejects(() => service.headSha("__general"), /main chat/);
 
   const alpha = await service.addBot({ name: "alpha", path: path.join(root, "alpha") });
   assert.equal(service.listBots().length, 1);
   assert.equal(service.listBots()[0].id, alpha.id);
   assert.equal(service.listGeneral().id, "__general"); // still there alongside specialists
+});
+
+class StubEngine {
+  constructor(behavior) {
+    this.behavior = behavior;
+    this.listeners = new Set();
+    this.isStreaming = false;
+    this.switchedTo = null;
+  }
+  onEvent(fn) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+  emit(event) {
+    for (const fn of [...this.listeners]) fn(event);
+  }
+  async start() {
+    return {};
+  }
+  async prompt(text) {
+    this.emit({ type: "user_message", text });
+    this.emit({ type: "text_end", index: 0, text: `heard: ${text}` });
+    this.emit({ type: "settled", aborted: false });
+    return { disposition: "started" };
+  }
+  async history() {
+    return this.behavior.historyEvents || [];
+  }
+  async listSessions() {
+    return this.behavior.sessions || [];
+  }
+  async switchSession(file) {
+    this.switchedTo = file;
+    this.behavior.historyEvents = this.behavior.switchedHistory || [];
+    return { cancelled: false };
+  }
+  async stop() {}
+}
+
+const hist = (userText, botText) => [
+  { type: "user_message", text: userText },
+  { type: "turn_started" },
+  { type: "text_end", index: 0, text: botText },
+  { type: "turn_ended" },
+  { type: "settled", aborted: false },
+];
+
+function stubService(root, behavior) {
+  const store = new BotStore({ file: path.join(root, "bots.json") });
+  const engines = new Map();
+  const service = new BotService({
+    store,
+    allowedRoots: [root],
+    sessionRoot: path.join(root, "sessions"),
+    engineFactory: (opts) => {
+      if (!engines.has(opts.name)) engines.set(opts.name, new StubEngine(behavior));
+      return engines.get(opts.name);
+    },
+  });
+  return { store, service, engineFor: (name) => engines.get(name) };
+}
+
+const textsOf = (snapshot) => snapshot.messages.flatMap((m) => m.blocks.filter((b) => b.text).map((b) => b.text));
+
+test("transcript loads the persisted pi history once, so the last chat reopens after a restart", async () => {
+  const root = tempRoot();
+  const behavior = { historyEvents: hist("hello bot", "hi back") };
+  const { service } = stubService(root, behavior);
+  const bot = await service.addBot({ name: "alpha", path: path.join(root, "alpha") });
+  const first = await service.transcript(bot.id);
+  assert.deepEqual(textsOf(first), ["hello bot", "hi back"]);
+  const second = await service.transcript(bot.id);
+  assert.deepEqual(textsOf(second), ["hello bot", "hi back"]); // loaded once, never duplicated
+  await assert.rejects(() => service.transcript("nope"), /not found/);
+});
+
+test("history loaded after a live exchange replaces it instead of duplicating", async () => {
+  const root = tempRoot();
+  const behavior = { historyEvents: hist("hello", "heard: hello") };
+  const { service } = stubService(root, behavior);
+  const bot = await service.addBot({ name: "alpha", path: path.join(root, "alpha") });
+  await service.send(bot.id, "hello"); // live-applied to the in-memory chat
+  const snap = await service.transcript(bot.id); // now pi history loads over it
+  assert.equal(textsOf(snap).filter((t) => t === "hello").length, 1);
+  assert.equal(textsOf(snap).filter((t) => t === "heard: hello").length, 1);
+});
+
+test("bot sessions list from disk and switch replaces the open conversation", async () => {
+  const root = tempRoot();
+  const behavior = {
+    historyEvents: hist("new hello", "new hi"),
+    switchedHistory: hist("old hello", "old hi"),
+    sessions: [
+      { file: "/s/new.jsonl", id: "n", name: "New", messages: 5, mtime: 2 },
+      { file: "/s/old.jsonl", id: "o", name: "Old", messages: 3, mtime: 1 },
+    ],
+  };
+  const { service, engineFor } = stubService(root, behavior);
+  const bot = await service.addBot({ name: "alpha", path: path.join(root, "alpha") });
+  const sessions = await service.listBotSessions(bot.id);
+  assert.deepEqual(sessions.map((s) => s.file), ["/s/new.jsonl", "/s/old.jsonl"]);
+
+  const switched = await service.switchBotSession(bot.id, "/s/old.jsonl");
+  assert.equal(engineFor("alpha").switchedTo, "/s/old.jsonl");
+  assert.deepEqual(textsOf(switched.snapshot), ["old hello", "old hi"]);
+
+  engineFor("alpha").isStreaming = true;
+  await assert.rejects(() => service.switchBotSession(bot.id, "/s/new.jsonl"), /busy/);
 });
 
 test("adding a bot to a fresh path inits git, commits a HEAD, and keeps identity", async () => {
@@ -196,7 +304,7 @@ test("a bot's transcript accumulates what it said", async () => {
   const { service } = makeService(root);
   const bot = await service.addBot({ name: "a", path: path.join(root, "a") });
   await service.send(bot.id, "hello");
-  const snap = service.transcript(bot.id);
+  const snap = await service.transcript(bot.id);
   const texts = snap.messages.flatMap((m) => m.blocks.map((b) => b.text));
   assert.ok(texts.some((t) => t.includes("heard: hello")), `transcript texts: ${texts}`);
 });

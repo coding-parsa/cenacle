@@ -317,6 +317,11 @@ button:hover { border-color: var(--accent); }
 #bot-chat { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
 #bot-chat[hidden] { display: none; }
 #bot-chat-head { color: var(--accent); margin-bottom: 6px; overflow-wrap: anywhere; }
+#bot-sessions[hidden] { display: none; }
+.bot-sessions-head { color: var(--dim); font-size: 11px; letter-spacing: 0.05em; margin-bottom: 4px; }
+#bot-session-list { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 2px; max-height: 120px; overflow-y: auto; }
+.bot-session-row { font-size: 11px; padding: 4px 8px; overflow-wrap: anywhere; }
+#bot-chat-log .message.user .text { max-width: 92%; }
 #bot-chat-log { display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow-y: auto; margin-bottom: 8px; }
 #bot-chat-form { display: flex; gap: 6px; }
 #bot-chat-input {
