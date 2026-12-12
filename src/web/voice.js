@@ -45,7 +45,53 @@ const PHRASE_RES = Object.fromEntries(
   Object.entries(RAW_PHRASES).map(([k, v]) => [k, v.map(phraseRegex)]),
 );
 
-/** Earliest command phrase in the transcript (word-boundary matched). */
+function editDistance(a, b) {
+  const dp = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+  for (let i = 0; i <= a.length; i++) dp[i][0] = i;
+  for (let j = 0; j <= b.length; j++) dp[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+  }
+  return dp[a.length][b.length];
+}
+
+const CENACLE_TOKENS = ["cenacle", "سناکل", "سیناکل", "کناکل"];
+const FUZZY_PREFIXES = {
+  start: ["hey", "هی", "ای"],
+  end: ["end", "تمام", "پایان"],
+  confirm: ["ok", "okay", "send", "تایید", "ارسال", "باشه"],
+  cancel: ["cancel", "لغو", "کنسل"],
+};
+const fuzzyCenacle = (tok) =>
+  tok.length >= 4 && CENACLE_TOKENS.some((c) => Math.abs(c.length - tok.length) <= 1 && editDistance(tok, c) <= 1);
+
+/** Fallback when exact matching misses: Persian ASR routinely writes the
+ *  wake phrase joined ("هیسناکل"), split ("هی سنا کل"), or with a wrong
+ *  letter ("سناقل", "senacle"). Compact substring first, then a fuzzy
+ *  cenacle-token after a command prefix. The prefix is required — the
+ *  name alone in dictation never triggers. */
+function fuzzyDetect(norm) {
+  const compact = norm.replace(/ /g, "");
+  for (const [command, phrases] of Object.entries(COMMAND_PHRASES)) {
+    for (const phrase of phrases) {
+      const at = compact.indexOf(phrase.replace(/ /g, ""));
+      if (at >= 0) return { command, phrase, index: at };
+    }
+  }
+  const tokens = norm.split(" ");
+  for (let i = 0; i < tokens.length - 1; i++) {
+    if (!fuzzyCenacle(tokens[i + 1])) continue;
+    for (const [command, prefixes] of Object.entries(FUZZY_PREFIXES)) {
+      if (prefixes.includes(tokens[i])) return { command, phrase: `${tokens[i]} ${tokens[i + 1]}`, index: i };
+    }
+  }
+  return null;
+}
+
+/** Earliest command phrase in the transcript (word-boundary matched,
+ *  fuzzy fallback for misheard wake phrases). */
 export function detectCommand(text) {
   const norm = normalizeSpeech(text);
   if (!norm) return null;
@@ -57,7 +103,7 @@ export function detectCommand(text) {
       if (at >= 0 && (!best || at < best.index)) best = { command, phrase, index: at }; // at is in padded coords; only ordering matters
     }
   }
-  return best;
+  return best || fuzzyDetect(norm);
 }
 
 /** Split original text around the first occurrence of a command phrase. */
@@ -460,6 +506,12 @@ export class VoiceSession {
     switch (this.state) {
       case "idle":
         if (det?.command === "start") this.#enterRecording(after);
+        else {
+          // Diagnostic: surface what the mic hears while waiting for the
+          // wake phrase, so "it hears nothing" vs "it hears X" is visible.
+          this.interim = raw;
+          this.#emit();
+        }
         return;
       case "recording":
         if (!final) { this.#armSilence(); this.#emit(); return; } // commands act on finals here

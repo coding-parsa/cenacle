@@ -33,6 +33,24 @@ test("detectCommand finds en/fa wake phrases anywhere, earliest wins", () => {
   assert.equal(detectCommand(""), null);
 });
 
+test("detectCommand fuzzy-matches misheard wake phrases (fa/en variants)", () => {
+  assert.equal(detectCommand("هیسناکل شروع کن").command, "start"); // no space
+  assert.equal(detectCommand("هی سنا کل").command, "start"); // split token
+  assert.equal(detectCommand("هی سناقل ببین").command, "start"); // 1-char substitution
+  assert.equal(detectCommand("hey senacle do it").command, "start"); // en mishear
+  assert.equal(detectCommand("hey canacle").command, "start");
+  assert.equal(detectCommand("تمام سناقل").command, "end");
+  assert.equal(detectCommand("ok senacle").command, "confirm");
+  assert.equal(detectCommand("لغو سناقل").command, "cancel"); // fuzzy cenacle token after cancel prefix
+});
+
+test("detectCommand fuzzy does not fire on lookalikes without the prefix", () => {
+  assert.equal(detectCommand("هی سلام دنیا"), null);
+  assert.equal(detectCommand("hey universe"), null);
+  assert.equal(detectCommand("سناکل را دوست دارم"), null); // cenacle alone, no wake prefix
+  assert.equal(detectCommand("من سناکل را دیدم"), null);
+});
+
 test("splitCommand/stripCommands remove the phrase from the original text", () => {
   const split = splitCommand("حالا تمام سناکل", "end");
   assert.equal(split.before.trim(), "حالا");
@@ -237,6 +255,17 @@ test("speakNow is refused while recording, works from confirm and returns there"
   assert.equal(f.session.speakNow("your draft was q"), true);
   f.endLastSpeech();
   assert.equal(f.session.state, "confirm"); // back to confirm after manual speak
+});
+
+test("idle hearing is surfaced as a diagnostic preview (mic alive, unmatched)", () => {
+  const f = fakeSession();
+  f.session.enable("fa");
+  f.session.hear({ text: "هی سنا", final: false });
+  assert.equal(f.session.state, "idle");
+  assert.equal(f.states.at(-1).interim, "هی سنا");
+  f.session.hear({ text: "سلام دنیا", final: true });
+  assert.equal(f.session.state, "idle");
+  assert.equal(f.states.at(-1).interim, "سلام دنیا");
 });
 
 test("disable from any state stops timers and speech and ignores hearing", () => {

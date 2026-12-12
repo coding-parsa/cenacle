@@ -38,6 +38,7 @@ test("voice wiring: session, recognition adapter, TTS adapter, persistence, flag
   assert.match(app, /classList\.toggle\("muted"/); // muted is a class, not a fake state
   assert.match(app, /voiceFocusables/); // Tab trap inside the overlay
   assert.match(app, /voiceDraftEl\.textContent = state === "confirm"/); // no duplicated draft text
+  assert.match(app, /شنیدم:/); // idle caption shows what the mic hears
 });
 
 test("voice CSS: full-screen overlay, animated orb, round controls", () => {

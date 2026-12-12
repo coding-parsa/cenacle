@@ -868,7 +868,14 @@ function paintVoiceBar(state, info = {}) {
     voiceLiveEl.textContent = live || "";
   }
   if (voiceCaptionEl) {
-    voiceCaptionEl.textContent = state === "speaking" ? currentCaption : state === "idle" ? lastCaptionText : "";
+    voiceCaptionEl.textContent =
+      state === "speaking"
+        ? currentCaption
+        : state === "idle"
+          ? info.interim
+            ? `${voiceLangNow === "en" ? "Heard: " : "شنیدم: "}${info.interim}`
+            : lastCaptionText
+          : "";
   }
   const draftText = info.draft || info.lastDraft || "";
   if (voiceDraftRow) voiceDraftRow.hidden = !draftText || state === "recording" || state === "readback";
