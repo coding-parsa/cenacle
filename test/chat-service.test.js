@@ -204,16 +204,20 @@ test("no compaction under the threshold or when it is off", async () => {
   assert.equal(engine.compactions, 0);
 });
 
-test("compactNow compacts on demand regardless of threshold, keeps history, and notices", async () => {
+test("compactNow compacts on demand, then the display looks like a fresh chat", async () => {
   const { engine, service } = make(); // threshold off by default in make()
   service.receive({ type: "user_message", text: "keep me" });
   const result = await service.compactNow();
   assert.equal(engine.compactions, 1);
   assert.equal(result.tokensBefore, 500);
   const snap = service.snapshot();
-  assert.ok(snap.messages.some((m) => m.blocks.some((b) => b.text === "keep me"))); // in place, not from zero
+  // appearance: like a new chat — pre-compact messages are gone from view...
+  assert.ok(!snap.messages.some((m) => m.blocks.some((b) => b.text === "keep me")));
+  // ...but only the notice remains, and the conversation itself continued
+  // (same pi session — the engine was never asked for a new session).
   const notices = snap.messages.flatMap((m) => m.blocks).filter((b) => b.kind === "notice").map((b) => b.text);
   assert.ok(notices.some((t) => /compacted: 500/.test(t)), notices.join("|"));
+  assert.equal(snap.status, "idle");
 });
 
 test("compactNow refuses while working and surfaces a pi refusal without losing history", async () => {

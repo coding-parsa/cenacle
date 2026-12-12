@@ -280,7 +280,7 @@ test("a cancelled session switch keeps the current conversation and transcript",
   assert.deepEqual(textsOf(result.snapshot), ["current hello", "current hi"]);
 });
 
-test("compactBotSession summarizes in place: history kept, notice appended, busy refused, failure survives", async () => {
+test("compactBotSession summarizes in place, display resets like a fresh chat, busy refused, failure survives", async () => {
   const root = tempRoot();
   const behavior = { historyEvents: hist("old hello", "old hi"), statsTokens: 250_000 };
   const { service, engineFor } = stubService(root, behavior);
@@ -291,8 +291,11 @@ test("compactBotSession summarizes in place: history kept, notice appended, busy
   assert.equal(done.compacted, true);
   assert.equal(engineFor("alpha").compactCalls, 1);
   const texts = textsOf(done.snapshot);
-  assert.ok(texts.includes("old hello") && texts.includes("old hi")); // nothing discarded to zero
+  // appearance: like a fresh chat — pre-compact messages leave the view,
+  // while the pi session itself continues (compact, never newSession).
+  assert.ok(!texts.includes("old hello") && !texts.includes("old hi"), texts.join("|"));
   assert.ok(texts.some((t) => /compacted: 250000 → ~3000 tokens/.test(t)), texts.join("|"));
+  assert.deepEqual(textsOf(await service.transcript(bot.id)), texts); // polls keep the fresh look
 
   // busy bot refuses (like a session switch)
   engineFor("alpha").isStreaming = true;

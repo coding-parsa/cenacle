@@ -250,8 +250,9 @@ export class BotService {
   /**
    * Compact the bot's live pi conversation in place: pi summarizes the
    * history (context drops to a few thousand tokens) and the SAME session
-   * continues — unlike a fresh start, nothing is discarded to zero. The
-   * display transcript keeps every message and gains a compacted notice.
+   * continues with its memory intact — unlike a fresh start, nothing is
+   * discarded to zero. The display transcript resets to look like a new
+   * chat (only the compacted notice remains); failures keep it intact.
    */
   async compactBotSession(idOrName) {
     this.assertNotGeneral(idOrName);
@@ -269,11 +270,12 @@ export class BotService {
       await engine.start().catch(() => {});
       try {
         const result = await engine.compact();
+        wrapper.chat.apply({ type: "session_reset" }); // look like a new chat…
         wrapper.chat.apply({
           type: "notice",
           level: "info",
           text: `compacted: ${result?.tokensBefore ?? "?"} → ~${result?.estimatedTokensAfter ?? "?"} tokens`,
-        });
+        }); // …while the pi session continues summarized in place
       } catch (err) {
         wrapper.chat.apply({ type: "notice", level: "warning", text: `compact skipped: ${err.message}` });
         throw err;
