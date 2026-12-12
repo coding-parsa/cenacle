@@ -1,15 +1,36 @@
-// CardScheduler: turns enqueued card ids into bounded-parallel runner
-// executions, always picking from the board's runnable set (deps merged,
-// no scope overlap with anything running). Enqueue is idempotent: asking
-// for the same card twice joins the same execution.
+// CardScheduler: turns the board's runnable set (deps merged, no scope
+// overlap with anything running) into parallel runner executions. There is
+// NO default numeric cap — parallelism is bounded per card by its deps and
+// scope, plus a memory admission check (available RAM / per-worker
+// estimate) so a burst of cards cannot OOM the host. An operator may still
+// set an explicit maxParallel/PIDESK_MINI_PARALLEL. Runnable queued cards
+// auto-start on pump (creation, completion, or the periodic tick in main);
+// enqueue() stays as an idempotent explicit trigger that joins the same
+// execution and resolves with its result.
 
+import fs from "node:fs";
+import os from "node:os";
 import { scopesOverlap } from "./board-store.js";
 
+const DEFAULT_PER_WORKER_BYTES = 256 * 1024 * 1024; // a pi worker is ~115 MiB RSS; carry headroom
+
+function defaultAvailableBytes() {
+  try {
+    const match = fs.readFileSync("/proc/meminfo", "utf8").match(/^MemAvailable:\s*(\d+)\s*kB/m);
+    if (match) return Number(match[1]) * 1024;
+  } catch {
+    // non-Linux or unreadable: fall through to os.freemem()
+  }
+  return os.freemem();
+}
+
 export class CardScheduler {
-  constructor({ board, runner, maxParallel = 3 }) {
+  constructor({ board, runner, maxParallel, perWorkerBytes = DEFAULT_PER_WORKER_BYTES, availableBytes } = {}) {
     this.board = board;
     this.runner = runner;
-    this.maxParallel = Math.max(1, maxParallel);
+    this.maxParallel = Number.isFinite(maxParallel) && maxParallel > 0 ? Math.floor(maxParallel) : Infinity;
+    this.perWorkerBytes = perWorkerBytes > 0 ? perWorkerBytes : DEFAULT_PER_WORKER_BYTES;
+    this.availableBytes = typeof availableBytes === "function" ? availableBytes : defaultAvailableBytes;
     this.desired = new Set(); // card ids the caller asked to run
     this.running = new Map(); // card id -> card snapshot currently executing
     this.pending = new Map(); // id -> { promise, settle }
@@ -17,6 +38,23 @@ export class CardScheduler {
 
   get activeCount() {
     return this.running.size;
+  }
+
+  /** Admission: explicit cap if configured, else dynamic from free memory.
+   *  Always allows one runner so memory pressure can never stall progress,
+   *  and a broken memory probe never blocks (treated as unlimited). */
+  canAdmit() {
+    if (this.running.size === 0) return true;
+    if (Number.isFinite(this.maxParallel)) return this.running.size < this.maxParallel;
+    let available;
+    try {
+      available = Number(this.availableBytes());
+    } catch {
+      return true;
+    }
+    if (!Number.isFinite(available) || available <= 0) return true;
+    const capacity = Math.max(1, Math.floor(available / this.perWorkerBytes));
+    return this.running.size < capacity;
   }
 
   overlapsRunning(card) {
@@ -55,6 +93,16 @@ export class CardScheduler {
         } catch {
           continue;
         }
+        // Already terminal (auto-started and finished before enqueue was
+        // called): settle immediately instead of hanging the caller.
+        if (card.status === "merged" || card.status === "failed" || card.status === "blocked") {
+          const entry = this.pending.get(id);
+          this.pending.delete(id);
+          this.desired.delete(id);
+          if (entry) entry.settle({ status: card.status });
+          settledAny = true;
+          continue;
+        }
         const byId = new Map(this.board.listCards().map((c) => [c.id, c]));
         const dead = (card.deps || []).some((dep) => {
           const s = byId.get(dep)?.status;
@@ -69,10 +117,10 @@ export class CardScheduler {
         }
       }
     }
-    while (this.running.size < this.maxParallel) {
+    while (this.canAdmit()) {
       const next = this.board
         .nextRunnable()
-        .find((c) => this.desired.has(c.id) && !this.running.has(c.id) && !this.overlapsRunning(c));
+        .find((c) => !this.running.has(c.id) && !this.overlapsRunning(c));
       if (!next) return;
       const id = next.id;
       this.running.set(id, next);

@@ -548,6 +548,9 @@ export function createHttpServer({
       if (board && !card) {
         return sendJson(res, 404, { error: `card not found: ${id}` });
       }
+      if (card && (card.status === "running" || card.status === "review")) {
+        return sendJson(res, 202, { started: id, alreadyRunning: true }); // auto-started already
+      }
       if (card && card.status !== "queued") {
         return sendJson(res, 409, { error: `card ${id} is ${card.status}, not queued` });
       }

@@ -293,6 +293,10 @@ test("running a missing card is 404 and a busy runner is 409", async () => {
   const busy = await fetch(`${url}/api/board/cards/t1/run`, { method: "POST" });
   assert.equal(busy.status, 202); // scheduler queues instead of refusing
   await busy.text();
+  cards[0].status = "running"; // auto-started already: explicit run joins it, not refused
+  const again = await fetch(`${url}/api/board/cards/t1/run`, { method: "POST" });
+  assert.equal(again.status, 202);
+  await again.text();
   cards[0].status = "merged";
   const done = await fetch(`${url}/api/board/cards/t1/run`, { method: "POST" });
   assert.equal(done.status, 409);

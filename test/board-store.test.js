@@ -92,7 +92,7 @@ test("a corrupted board file fails loud instead of silently emptying", async () 
   });
 });
 
-test("sweepRunning blocks cards orphaned by a server restart", async () => {
+test("sweepRunning requeues cards orphaned by a server restart (resume, not kill)", async () => {
   const { store, file } = tempBoard();
   const a = await store.createCard(card());
   const b = await store.createCard(card({ title: "B" }));
@@ -101,9 +101,27 @@ test("sweepRunning blocks cards orphaned by a server restart", async () => {
   await reloaded.load();
   const swept = await reloaded.sweepRunning("server restarted");
   assert.deepEqual(swept, [a.id]);
-  assert.equal(reloaded.getCard(a.id).status, "blocked");
-  assert.match(reloaded.getCard(a.id).failReason, /restarted/);
+  const resumed = reloaded.getCard(a.id);
+  assert.equal(resumed.status, "queued");
+  assert.equal(resumed.resumes, 1);
+  assert.equal(resumed.failReason, "");
   assert.equal(reloaded.getCard(b.id).status, "queued");
+  assert.equal(reloaded.getCard(b.id).resumes, undefined);
+});
+
+test("sweepRunning blocks a card interrupted too many times (restart-loop guard)", async () => {
+  const { store } = tempBoard();
+  const a = await store.createCard(card());
+  for (let i = 0; i < 3; i++) {
+    await store.setStatus(a.id, "running");
+    await store.sweepRunning("server restarted");
+    assert.equal(store.getCard(a.id).status, "queued");
+  }
+  await store.setStatus(a.id, "running");
+  await store.sweepRunning("server restarted");
+  const blocked = store.getCard(a.id);
+  assert.equal(blocked.status, "blocked");
+  assert.match(blocked.failReason, /interrupted|restart/i);
 });
 
 test("duplicate deps are deduped at creation", async () => {

@@ -114,7 +114,7 @@ if (started) {
 const board = new BoardStore({ file: path.join(dataDir, "board.json") });
 await board.load().catch((err) => console.error(`board unavailable: ${err.message}`));
 const swept = await board.sweepRunning("server restarted during run").catch(() => []);
-if (swept.length) console.log(`board: swept orphaned running card(s) ${swept.join(", ")}`);
+if (swept.length) console.log(`board: resumed orphaned running card(s) ${swept.join(", ")} (requeued, worktrees reused)`);
 const testCommand = env.PIDESK_MINI_TEST_COMMAND
   ? env.PIDESK_MINI_TEST_COMMAND.split(/\s+/).filter(Boolean)
   : null;
@@ -144,10 +144,14 @@ const runner = new WorkerRunner({
     return bots.repoRootFor(botStore.getBot(card.botId));
   },
 });
+// No fixed numeric cap by default: deps + scope + memory admission bound
+// parallelism. PIDESK_MINI_PARALLEL, when explicitly set, is an operator
+// override for a fixed cap.
+const parallelEnv = Number(env.PIDESK_MINI_PARALLEL);
 const scheduler = new CardScheduler({
   board,
   runner,
-  maxParallel: Math.max(1, Number(env.PIDESK_MINI_PARALLEL || 3) || 3),
+  ...(Number.isFinite(parallelEnv) && parallelEnv > 0 ? { maxParallel: Math.floor(parallelEnv) } : {}),
 });
 const guardedRunner = {
   runCard: (id) => scheduler.enqueue(id),
@@ -161,6 +165,7 @@ for (const card of board.listCards()) {
   if (card.status === "queued") scheduler.enqueue(card.id);
 }
 const boardWatchTimer = setInterval(() => {
+  scheduler.pump(); // auto-start newly runnable cards; re-check memory admission
   if (service.snapshot().status === "working") {
     watcher.scan(); // consume silently: the director is reacting in-turn already
     return;

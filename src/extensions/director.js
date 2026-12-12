@@ -72,7 +72,7 @@ export default function directorTools(pi) {
     name: "board_run_card",
     label: "Run board card",
     description:
-      "Start one queued card in the background (worker + merge) and return immediately. You will be woken via a board update when it finishes.",
+      "Start one queued card in the background (worker + merge) and return immediately. Cards also auto-start as soon as their deps are merged and their scope is free, so this is an explicit/idempotent trigger, not a requirement. You will be woken via a board update when it finishes.",
     parameters: {
       type: "object",
       properties: { id: { type: "string" } },

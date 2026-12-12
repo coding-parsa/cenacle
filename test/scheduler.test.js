@@ -79,6 +79,46 @@ test("a card whose dep failed settles as blocked instead of hanging", async () =
   assert.equal(rb.status, "blocked");
 });
 
+test("no numeric cap by default: every runnable card runs at once", async () => {
+  const board = tempBoard();
+  const ids = [];
+  for (let i = 0; i < 6; i++) ids.push((await board.createCard(card({ title: `C${i}`, scope: [`f${i}.txt`] }))).id);
+  const runner = fakeRunner(board, { delayMs: 60 });
+  // No maxParallel: the old hard-coded default of 3 must be gone.
+  const scheduler = new CardScheduler({ board, runner, availableBytes: () => 64 * 1024 * 1024 * 1024 });
+  await Promise.all(ids.map((id) => scheduler.enqueue(id)));
+  assert.equal(runner.state.max, 6);
+});
+
+test("runnable queued cards auto-start on pump without explicit enqueue", async () => {
+  const board = tempBoard();
+  const ids = [];
+  for (let i = 0; i < 3; i++) ids.push((await board.createCard(card({ title: `C${i}`, scope: [`f${i}.txt`] }))).id);
+  const runner = fakeRunner(board, { delayMs: 10 });
+  const scheduler = new CardScheduler({ board, runner, availableBytes: () => 64 * 1024 * 1024 * 1024 });
+  scheduler.pump(); // nobody enqueued anything: `queued` alone means ready
+  for (let i = 0; i < 100 && board.listCards().some((c) => c.status !== "merged"); i++) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.deepEqual(board.listCards().map((c) => c.status), ["merged", "merged", "merged"]);
+});
+
+test("memory pressure defers starts until pump re-checks (no stall, no fixed cap)", async () => {
+  const board = tempBoard();
+  const ids = [];
+  for (let i = 0; i < 4; i++) ids.push((await board.createCard(card({ title: `C${i}`, scope: [`f${i}.txt`] }))).id);
+  const runner = fakeRunner(board, { delayMs: 50 });
+  let available = 200; // bytes, with perWorkerBytes=100 -> capacity 2
+  const scheduler = new CardScheduler({ board, runner, perWorkerBytes: 100, availableBytes: () => available });
+  scheduler.pump();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(runner.state.concurrent, 2);
+  available = 10_000; // memory freed up: a later pump admits the rest
+  scheduler.pump();
+  await Promise.all(ids.map((id) => scheduler.enqueue(id)));
+  assert.deepEqual(board.listCards().map((c) => c.status), ["merged", "merged", "merged", "merged"]);
+});
+
 test("overlapping scopes are serialized by nextRunnable", async () => {
   const board = tempBoard();
   const a = await board.createCard(card({ title: "A", scope: ["src/"] }));

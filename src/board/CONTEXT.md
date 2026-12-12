@@ -9,7 +9,12 @@ gate, the parallel CardScheduler, and publishing merged work.
 - One card = one git worktree + one branch (`task/<id>`), base recorded at
   card creation. Scope is enforced before merge and again at merge time.
 - No card runs unless its deps are merged; overlapping scopes never run at
-  the same time (scheduler max 3 by default).
+  the same time. There is NO fixed numeric parallelism cap (owner's call,
+  docs/specs/parallelism.md): every runnable card auto-starts (deps merged
+  + scope free), bounded only by memory admission (available RAM / ~256MiB
+  per worker). PIDESK_MINI_PARALLEL is an optional operator override.
+  Cards interrupted by a server restart are requeued and resumed in their
+  existing worktree (loop guard: blocked after 3 resumes).
 - Red team: mechanical verify first, then a read-only reviewer agent.
   Only reproduced blocking findings loop; rounds shrink or escalate
   (src/board/review-loop.js). Acceptance criteria live on the card —
