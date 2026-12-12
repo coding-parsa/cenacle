@@ -25,7 +25,10 @@ the lifecycle: allowed roots, git init, identity).
   continues with a few thousand tokens of context — instead of a
   fresh start from zero. The label stays "new" everywhere (the main
   header's "new" button does the same via POST /api/compact); only
-  the behavior is compact (owner's call, 2026-12-12).
+  the behavior is compact (owner's call, 2026-12-12). Bot chats also
+  carry the main chat's model/thinking pickers: the choice persists
+  per bot on its record and an explicit model beats tier routing
+  (docs/specs/bot-model-controls.md).
 - Monorepo section bots: a bot may live in a subfolder of a bigger repo;
   it records the repo `root` separately from its folder `path`, chats
   from its folder but executes cards at the root with repo-relative

@@ -877,13 +877,141 @@ async function openBot(bot) {
   botSessionSignature = "";
   botSessionsExpanded = false;
   optimisticBotText = null;
+  botCombo.editing = false;
+  botCombo.query = "";
+  botCombo.active = -1;
+  botModelList.hidden = true;
   rememberLastBot(bot.id);
   setBotView(bot);
   await loadBotSessions(true);
   await loadBotTranscript();
+  await loadBotOptions();
   await loadBots();
   document.getElementById("bot-main-input").focus();
 }
+
+// ---- bot model/thinking pickers -------------------------------------------
+// The bot view mirrors the main chat composer: same catalog, same search
+// semantics, but per-bot selection persisted server-side on the bot record.
+const botModelInput = document.getElementById("bot-model-input");
+const botModelList = document.getElementById("bot-model-list");
+const botThinkingSelect = document.getElementById("bot-thinking-select");
+let botModelData = { models: [], selection: null };
+const botCombo = { editing: false, query: "", active: -1 };
+
+const botCurrentModel = () => (botModelData.selection && botModelData.selection.model) || null;
+const botModelLabel = (model) => `${model.name || model.id} · ${model.provider}`;
+const botCurrentLabel = () => {
+  const model = botCurrentModel();
+  return model ? botModelLabel(model) : "";
+};
+
+function botComboItems() {
+  return comboView(botModelData.models, botModelData.selection, botCombo.query, botCombo.active).items;
+}
+
+function paintBotCombo() {
+  const view = comboView(botModelData.models, botModelData.selection, botCombo.query, botCombo.active);
+  botModelList.replaceChildren();
+  const count = el("li", "combo-count", `${view.count} / ${view.total}`);
+  count.setAttribute("aria-hidden", "true");
+  botModelList.append(count);
+  view.items.forEach((item, index) => {
+    const row = el("li", `combo-item${item.active ? " active" : ""}${item.current ? " current" : ""}`, item.label);
+    row.id = `bot-model-option-${index}`;
+    row.setAttribute("role", "option");
+    row.setAttribute("aria-selected", String(item.current));
+    row.addEventListener("mousedown", (event) => {
+      event.preventDefault();
+      chooseBotModel(item);
+    });
+    botModelList.append(row);
+  });
+  botModelList.hidden = false;
+  botModelInput.setAttribute("aria-expanded", "true");
+  if (botCombo.active >= 0) botModelInput.setAttribute("aria-activedescendant", `bot-model-option-${botCombo.active}`);
+  else botModelInput.removeAttribute("aria-activedescendant");
+  botModelList.querySelector(".active")?.scrollIntoView({ block: "nearest" });
+}
+
+function openBotCombo() {
+  botCombo.editing = true;
+  botCombo.query = "";
+  botCombo.active = Math.max(0, botComboItems().findIndex((item) => item.current));
+  botModelInput.select();
+  paintBotCombo();
+}
+
+function closeBotCombo({ restore = true } = {}) {
+  botCombo.editing = false;
+  botCombo.query = "";
+  botCombo.active = -1;
+  botModelList.hidden = true;
+  botModelInput.setAttribute("aria-expanded", "false");
+  botModelInput.removeAttribute("aria-activedescendant");
+  if (restore) botModelInput.value = botCurrentLabel();
+}
+
+async function chooseBotModel(item) {
+  if (!item || !currentBotId) return;
+  closeBotCombo({ restore: false });
+  await postJson(`/api/bots/${encodeURIComponent(currentBotId)}/model`, { provider: item.provider, modelId: item.modelId });
+  await loadBotOptions();
+}
+
+async function loadBotOptions() {
+  const id = currentBotId;
+  if (!id) return;
+  const generation = botViewGeneration;
+  const response = await fetch(`/api/bots/${encodeURIComponent(id)}/options`).catch(() => null);
+  if (!response || !response.ok || currentBotId !== id || generation !== botViewGeneration) {
+    if (currentBotId === id) {
+      botModelInput.disabled = true;
+      botThinkingSelect.disabled = true;
+    }
+    return;
+  }
+  const data = await response.json().catch(() => null);
+  if (!data || currentBotId !== id || generation !== botViewGeneration) return;
+  botModelData = { models: data.models || [], selection: data.selection || null };
+  botModelInput.disabled = false;
+  botThinkingSelect.disabled = false;
+  if (!botCombo.editing) {
+    botModelInput.value = botCurrentLabel();
+    botModelList.hidden = true;
+  }
+  fillSelect(botThinkingSelect, thinkingOptions(data.levels, data.selection));
+}
+
+botModelInput.addEventListener("focus", openBotCombo);
+botModelInput.addEventListener("input", () => {
+  botCombo.editing = true;
+  botCombo.query = botModelInput.value;
+  botCombo.active = 0;
+  paintBotCombo();
+});
+botModelInput.addEventListener("blur", () => closeBotCombo());
+botModelInput.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    closeBotCombo();
+    botModelInput.blur();
+    return;
+  }
+  if (!botCombo.editing) return;
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    const length = comboView(botModelData.models, botModelData.selection, botCombo.query, -1).count;
+    botCombo.active = moveIndex(botCombo.active, event.key === "ArrowDown" ? 1 : -1, length);
+    paintBotCombo();
+  } else if (event.key === "Enter") {
+    event.preventDefault();
+    chooseBotModel(botComboItems()[botCombo.active]);
+  }
+});
+botThinkingSelect.addEventListener("change", async () => {
+  if (!currentBotId) return;
+  if (!(await postJson(`/api/bots/${encodeURIComponent(currentBotId)}/thinking`, { level: botThinkingSelect.value }))) await loadBotOptions();
+});
 
 // Compact, don't restart: the conversation continues in place with its
 // context summarized down to a few thousand tokens (same session file).

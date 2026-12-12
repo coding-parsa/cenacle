@@ -424,6 +424,39 @@ test("bot sessions endpoints list and switch a bot's conversations", async () =>
   await server.stop();
 });
 
+test("bot options/model/thinking endpoints mirror the main pickers, per bot", async () => {
+  const fakeBots = {
+    async optionsForBot(id) {
+      if (id === "nope") throw new Error("bot not found: nope");
+      if (id === "__general") throw new Error("the general bot is the main chat itself (director of directors) — talk to it there, not via bot_send");
+      return { models: [{ provider: "router", id: "auto" }], levels: ["off", "high"], selection: { model: null, thinkingLevel: null } };
+    },
+    async setBotModel(id, provider, modelId) {
+      return { model: { provider, id: modelId }, thinkingLevel: null };
+    },
+    async setBotThinking(id, level) {
+      return { model: null, thinkingLevel: level };
+    },
+  };
+  const { server, url } = await makeServer(fakeService(), { bots: fakeBots });
+
+  const opts = await (await fetch(`${url}/api/bots/b1/options`)).json();
+  assert.equal(opts.models.length, 1);
+  assert.deepEqual(opts.selection, { model: null, thinkingLevel: null });
+  assert.equal((await fetch(`${url}/api/bots/nope/options`)).status, 404);
+  assert.equal((await fetch(`${url}/api/bots/__general/options`)).status, 400);
+
+  const model = await fetch(`${url}/api/bots/b1/model`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ provider: "openrouter", modelId: "x/free" }) });
+  assert.equal(model.status, 200);
+  assert.deepEqual((await model.json()).selection.model, { provider: "openrouter", id: "x/free" });
+  assert.equal((await fetch(`${url}/api/bots/b1/model`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ provider: "openrouter" }) })).status, 400);
+
+  const thinking = await fetch(`${url}/api/bots/b1/thinking`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ level: "high" }) });
+  assert.equal(thinking.status, 200);
+  assert.equal((await fetch(`${url}/api/bots/b1/thinking`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({}) })).status, 400);
+  await server.stop();
+});
+
 test("POST /api/compact compacts the main conversation on demand (the new button's action)", async () => {
   const svc = fakeService();
   const { server, url } = await makeServer(svc);

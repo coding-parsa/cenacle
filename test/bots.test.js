@@ -136,6 +136,19 @@ class StubEngine {
     this.behavior.statsTokens = 3000;
     return { tokensBefore: before, estimatedTokensAfter: 3000 };
   }
+  selectionSnapshot() {
+    return structuredClone(this.selection || { model: null, thinkingLevel: null });
+  }
+  async setModel(provider, modelId) {
+    this.modelCalls = [...(this.modelCalls || []), [provider, modelId]];
+    this.selection = { model: { provider, id: modelId }, thinkingLevel: this.selection?.thinkingLevel ?? null };
+    return this.selectionSnapshot();
+  }
+  async setThinkingLevel(level) {
+    this.thinkingCalls = [...(this.thinkingCalls || []), level];
+    this.selection = { model: this.selection?.model ?? null, thinkingLevel: level };
+    return this.selectionSnapshot();
+  }
   async stop() {}
 }
 
@@ -147,15 +160,20 @@ const hist = (userText, botText) => [
   { type: "settled", aborted: false },
 ];
 
-function stubService(root, behavior) {
+function stubService(root, behavior, opts = {}) {
   const store = new BotStore({ file: path.join(root, "bots.json") });
   const engines = new Map();
   const service = new BotService({
     store,
     allowedRoots: [root],
     sessionRoot: path.join(root, "sessions"),
+    catalog: opts.catalog || null,
     engineFactory: (opts) => {
-      if (!engines.has(opts.name)) engines.set(opts.name, new StubEngine(behavior));
+      if (!engines.has(opts.name)) {
+        const engine = new StubEngine(behavior);
+        engine.opts = opts;
+        engines.set(opts.name, engine);
+      }
       return engines.get(opts.name);
     },
   });
@@ -317,6 +335,50 @@ test("compactBotSession summarizes in place, display resets like a fresh chat, b
   behavior.compactThrows = false;
   behavior.statsTokens = 250_000;
   assert.equal(await service.send(bot.id, "still here"), "heard: still here");
+});
+
+test("per-bot model/thinking selection persists on the record and reaches the engine factory", async () => {
+  const root = tempRoot();
+  const store = new BotStore({ file: path.join(root, "bots.json") });
+  const bot = await store.createBot({ name: "alpha", path: path.join(root, "alpha") });
+  await store.setSelection(bot.id, { provider: "openrouter", modelId: "some/free-model", thinkingLevel: "high" });
+  const reloaded = new BotStore({ file: path.join(root, "bots.json") });
+  await reloaded.load();
+  const again = reloaded.getBot(bot.id);
+  assert.equal(again.modelProvider, "openrouter");
+  assert.equal(again.modelId, "some/free-model");
+  assert.equal(again.thinkingLevel, "high");
+  await assert.rejects(() => store.setSelection("nope", { provider: "x" }), /bot not found/);
+});
+
+test("optionsForBot serves the catalog with the stored selection; setBotModel applies live and persists", async () => {
+  const root = tempRoot();
+  const catalog = async () => ({ models: [{ provider: "router", id: "auto", name: "Auto" }, { provider: "openrouter", id: "some/free-model" }], levels: ["off", "high"] });
+  const behavior = {};
+  const { service, engineFor } = stubService(root, behavior, { catalog });
+  const bot = await service.addBot({ name: "alpha", path: path.join(root, "alpha") });
+
+  const before = await service.optionsForBot(bot.id);
+  assert.equal(before.models.length, 2);
+  assert.deepEqual(before.selection, { model: null, thinkingLevel: null });
+
+  // cold bot: selection persists and is handed to the engine factory
+  await service.setBotModel(bot.id, "openrouter", "some/free-model");
+  await service.setBotThinking(bot.id, "high");
+  const factoryOpts = [];
+  const bot2engine = service.engineFor(service.store.getBot(bot.id));
+  assert.ok(bot2engine); // engine created with stored selection (factory opts checked via StubEngine opts)
+  assert.equal(engineFor("alpha").opts.model, "openrouter/some/free-model");
+  assert.equal(engineFor("alpha").opts.thinking, "high");
+
+  const after = await service.optionsForBot(bot.id);
+  assert.deepEqual(after.selection.model, { provider: "openrouter", id: "some/free-model" });
+  assert.equal(after.selection.thinkingLevel, "high");
+
+  // live engine: setModel goes straight to pi and persists
+  await service.setBotModel(bot.id, "router", "auto");
+  assert.deepEqual(engineFor("alpha").modelCalls.at(-1), ["router", "auto"]);
+  assert.equal(service.store.getBot(bot.id).modelId, "auto");
 });
 
 test("transcript reads return live progress without queueing behind an in-flight exchange", async () => {

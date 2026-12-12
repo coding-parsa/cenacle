@@ -240,6 +240,72 @@ export function createHttpServer({
         return sendJson(res, 404, { error: err.message });
       }
     }
+    const botOptionsMatch = pathname.match(/^\/api\/bots\/([^/]+)\/options$/);
+    if (botOptionsMatch) {
+      if (req.method !== "GET") return methodNotAllowed(res, "GET");
+      if (!bots || typeof bots.optionsForBot !== "function") return sendJson(res, 404, { error: "bot options unavailable" });
+      let id;
+      try {
+        id = decodeURIComponent(botOptionsMatch[1]);
+      } catch {
+        return sendJson(res, 400, { error: "malformed bot id" });
+      }
+      try {
+        return sendJson(res, 200, await bots.optionsForBot(id));
+      } catch (err) {
+        return sendJson(res, /not found/.test(err.message) ? 404 : 400, { error: err.message });
+      }
+    }
+    const botModelMatch = pathname.match(/^\/api\/bots\/([^/]+)\/model$/);
+    if (botModelMatch) {
+      if (req.method !== "POST") return methodNotAllowed(res, "POST");
+      if (!bots || typeof bots.setBotModel !== "function") return sendJson(res, 404, { error: "bot options unavailable" });
+      let id;
+      try {
+        id = decodeURIComponent(botModelMatch[1]);
+      } catch {
+        return sendJson(res, 400, { error: "malformed bot id" });
+      }
+      let body;
+      try {
+        body = await readJson(req, bodyLimit);
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.message });
+      }
+      if (!body.provider || typeof body.provider !== "string" || !body.modelId || typeof body.modelId !== "string") {
+        return sendJson(res, 400, { error: "provider and modelId are required" });
+      }
+      try {
+        return sendJson(res, 200, { ok: true, selection: await bots.setBotModel(id, body.provider, body.modelId) });
+      } catch (err) {
+        return sendJson(res, /not found/.test(err.message) ? 404 : 400, { error: err.message });
+      }
+    }
+    const botThinkingMatch = pathname.match(/^\/api\/bots\/([^/]+)\/thinking$/);
+    if (botThinkingMatch) {
+      if (req.method !== "POST") return methodNotAllowed(res, "POST");
+      if (!bots || typeof bots.setBotThinking !== "function") return sendJson(res, 404, { error: "bot options unavailable" });
+      let id;
+      try {
+        id = decodeURIComponent(botThinkingMatch[1]);
+      } catch {
+        return sendJson(res, 400, { error: "malformed bot id" });
+      }
+      let body;
+      try {
+        body = await readJson(req, bodyLimit);
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.message });
+      }
+      if (!body.level || typeof body.level !== "string") {
+        return sendJson(res, 400, { error: "level is required" });
+      }
+      try {
+        return sendJson(res, 200, { ok: true, selection: await bots.setBotThinking(id, body.level) });
+      } catch (err) {
+        return sendJson(res, /not found/.test(err.message) ? 404 : 400, { error: err.message });
+      }
+    }
     const botSessionsMatch = pathname.match(/^\/api\/bots\/([^/]+)\/sessions$/);
     if (botSessionsMatch) {
       if (req.method !== "GET") return methodNotAllowed(res, "GET");

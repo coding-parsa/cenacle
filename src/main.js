@@ -195,15 +195,22 @@ const bots = new BotService({
     path: engine.opts.cwd,
     identity: "Director of directors — the main chat. Delegates to specialist bots and aggregates their results.",
   },
+  // The pickers' catalog comes from the main engine (same pi binary/catalog).
+  catalog: async () => {
+    const [models, levels] = await Promise.all([engine.availableModels(), engine.availableThinkingLevels()]);
+    return { models, levels };
+  },
   engineFactory: (opts) =>
     new PiEngine({
       name: opts.name,
       cwd: opts.cwd,
       sessionDir: opts.sessionDir,
       bin: env.PI_BIN || "pi",
-      model: routerOn ? "router/auto" : env.PI_MODEL || "",
+      // An explicit per-bot choice wins; otherwise tier routing (router/auto).
+      model: opts.model || (routerOn ? "router/auto" : env.PI_MODEL || ""),
+      thinking: opts.thinking || "",
       extensions: [
-        ...(routerOn ? [path.join(here, "extensions", "auto-router.js")] : []),
+        ...(routerOn && !opts.model ? [path.join(here, "extensions", "auto-router.js")] : []),
         path.join(here, "extensions", "director.js"),
         path.join(here, "extensions", "docs.js"),
         path.join(here, "extensions", "self.js"),

@@ -82,9 +82,25 @@ export class BotStore {
       // bot, an ancestor for a monorepo section bot (scopes stay repo-relative).
       root: root ? path.resolve(String(root)) : resolved,
       identity: String(identity || ""),
+      // Per-bot model/thinking choice (null = default tier routing).
+      modelProvider: null,
+      modelId: null,
+      thinkingLevel: null,
       createdAt: this.now(),
     };
     this.bots.push(bot);
+    this.save();
+    return structuredClone(bot);
+  }
+
+  /** Persist per-bot model/thinking choice. Omitted keys stay unchanged; null clears. */
+  async setSelection(idOrName, selection) {
+    if (!this.loaded) await this.load();
+    const bot = this.bots.find((b) => b.id === idOrName || b.name === idOrName);
+    if (!bot) throw new BotError(`bot not found: ${idOrName}`);
+    if ("provider" in selection) bot.modelProvider = selection.provider ? String(selection.provider) : null;
+    if ("modelId" in selection) bot.modelId = selection.modelId ? String(selection.modelId) : null;
+    if ("thinkingLevel" in selection) bot.thinkingLevel = selection.thinkingLevel ? String(selection.thinkingLevel) : null;
     this.save();
     return structuredClone(bot);
   }

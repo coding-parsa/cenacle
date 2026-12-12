@@ -78,13 +78,16 @@ export class BotService {
    * @param {{store: import("../bots/bot-store.js").BotStore, allowedRoots: string[],
    *   sessionRoot: string, engineFactory: (opts: object) => object, timeoutMs?: number}} opts
    */
-  constructor({ store, allowedRoots, sessionRoot, engineFactory, timeoutMs = 10 * 60_000, general = null, historyTimeoutMs = 15_000 }) {
+  constructor({ store, allowedRoots, sessionRoot, engineFactory, timeoutMs = 10 * 60_000, general = null, historyTimeoutMs = 15_000, catalog = null }) {
     this.store = store;
     this.allowedRoots = allowedRoots.map((r) => path.resolve(r));
     this.sessionRoot = sessionRoot;
     this.engineFactory = engineFactory;
     this.timeoutMs = timeoutMs;
     this.historyTimeoutMs = historyTimeoutMs;
+    // Optional async () => ({models, levels}) catalog (the main engine's);
+    // without it, options fall back to the bot engine's own catalog calls.
+    this.catalog = catalog;
     this.engines = new Map();
     this.sendChains = new Map();
     this.transcripts = new Map();
@@ -399,11 +402,68 @@ export class BotService {
       appendSystemPrompt: `${bot.identity || ""}${homeNote}`.trim() || undefined,
       botId: bot.id,
       tier: "standard",
+      // A stored explicit choice wins over tier routing at creation time.
+      model: bot.modelProvider && bot.modelId ? `${bot.modelProvider}/${bot.modelId}` : null,
+      thinking: bot.thinkingLevel || null,
     });
     this.engines.set(bot.id, engine);
     this.sessionFor(bot); // ensure the wrapper exists before events land
     engine.onEvent((event) => this.sessionFor(bot).chat.apply(event));
     return engine;
+  }
+
+  storedSelection(bot) {
+    return {
+      model: bot.modelProvider && bot.modelId ? { provider: bot.modelProvider, id: bot.modelId } : null,
+      thinkingLevel: bot.thinkingLevel || null,
+    };
+  }
+
+  /** Everything the bot view's model/thinking pickers need (mirrors the main chat options). */
+  async optionsForBot(idOrName) {
+    this.assertNotGeneral(idOrName);
+    const bot = this.store.getBot(idOrName);
+    let models;
+    let levels;
+    if (this.catalog) {
+      ({ models, levels } = await this.catalog());
+    } else {
+      const engine = this.engineFor(bot);
+      [models, levels] = await Promise.all([engine.availableModels(), engine.availableThinkingLevels()]);
+    }
+    const live = this.engines.get(bot.id);
+    const liveSelection = live?.selectionSnapshot?.();
+    return { models: models || [], levels: levels || ["off"], selection: liveSelection?.model ? liveSelection : this.storedSelection(bot) };
+  }
+
+  /** Persist + (when the engine is live) apply a model choice. */
+  async setBotModel(idOrName, provider, modelId) {
+    this.assertNotGeneral(idOrName);
+    const bot = this.store.getBot(idOrName);
+    const live = this.engines.get(bot.id);
+    if (live && typeof live.setModel === "function") {
+      await live.start().catch(() => {});
+      const selection = await live.setModel(provider, modelId);
+      await this.store.setSelection(bot.id, { provider, modelId });
+      return selection;
+    }
+    await this.store.setSelection(bot.id, { provider, modelId });
+    return this.storedSelection(this.store.getBot(bot.id));
+  }
+
+  /** Persist + (when the engine is live) apply a thinking choice. */
+  async setBotThinking(idOrName, level) {
+    this.assertNotGeneral(idOrName);
+    const bot = this.store.getBot(idOrName);
+    const live = this.engines.get(bot.id);
+    if (live && typeof live.setThinkingLevel === "function") {
+      await live.start().catch(() => {});
+      const selection = await live.setThinkingLevel(level);
+      await this.store.setSelection(bot.id, { thinkingLevel: level });
+      return selection;
+    }
+    await this.store.setSelection(bot.id, { thinkingLevel: level });
+    return this.storedSelection(this.store.getBot(bot.id));
   }
 
   async send(idOrName, message) {

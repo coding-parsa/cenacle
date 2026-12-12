@@ -388,6 +388,7 @@ button:hover { border-color: var(--accent); }
 }
 #compose-row { display: flex; gap: 8px; }
 #controls { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.bot-controls { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding-top: 10px; }
 .control {
   display: flex;
   align-items: center;
@@ -445,7 +446,7 @@ button:hover { border-color: var(--accent); }
   width: 260px;
 }
 .combo input:focus { outline: none; border-color: var(--accent); }
-#model-list {
+#model-list, #bot-model-list {
   position: absolute;
   z-index: 20;
   top: calc(100% + 4px);
@@ -527,7 +528,7 @@ button:hover { border-color: var(--accent); }
 .session-row { overflow-wrap: anywhere; }
 
 .combo input { width: clamp(170px, 24vw, 260px); }
-#model-list { min-width: min(320px, calc(100vw - 32px)); }
+#model-list, #bot-model-list { min-width: min(320px, calc(100vw - 32px)); }
 .card-activity-dialog { max-height: 85vh; max-height: 85dvh; }
 #composer { padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }
 .bot-main-form { padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }
@@ -620,17 +621,17 @@ button:hover { border-color: var(--accent); }
   #log { padding: 12px 0; }
   .bot-main-log { padding: 12px 0; }
 
-  #controls { flex-direction: column; align-items: stretch; gap: 8px; }
+  #controls, .bot-controls { flex-direction: column; align-items: stretch; gap: 8px; }
   /* min-width:0 breaks the min-content chain (model input's text) that
      otherwise forces the whole column wider than a phone viewport */
-  #composer, #controls, #controls .control, .combo input, #bot-main-input, #input { min-width: 0; }
-  #controls .control { width: 100%; }
-  #controls .control .combo { flex: 1; min-width: 0; }
+  #composer, #controls, #controls .control, .bot-controls .control, .combo input, #bot-main-input, #input { min-width: 0; }
+  #controls .control, .bot-controls .control { width: 100%; }
+  #controls .control .combo, .bot-controls .control .combo { flex: 1; min-width: 0; }
   .combo input { width: 100%; }
-  #controls .control select { flex: 1; min-width: 0; max-width: none; }
+  #controls .control select, .bot-controls .control select { flex: 1; min-width: 0; max-width: none; }
   /* anchored to the combo's right edge (near the screen edge when stacked),
      so the dropdown can never run past the viewport */
-  #model-list { left: auto; right: 0; width: min(480px, calc(100vw - 20px)); max-width: calc(100vw - 20px); min-width: 0; }
+  #model-list, #bot-model-list { left: auto; right: 0; width: min(480px, calc(100vw - 20px)); max-width: calc(100vw - 20px); min-width: 0; }
 
   #send { min-width: 72px; min-height: 48px; }
   #bot-main-send { min-width: 72px; min-height: 48px; }
@@ -654,7 +655,7 @@ button:hover { border-color: var(--accent); }
 
 @media (max-height: 560px) {
   /* the composer hugs the bottom on short screens: open the model list upward */
-  #model-list { top: auto; bottom: calc(100% + 4px); max-height: min(280px, 45dvh); }
+  #model-list, #bot-model-list { top: auto; bottom: calc(100% + 4px); max-height: min(280px, 45dvh); }
 }
 
 @media (max-height: 560px) and (max-width: 900px) {

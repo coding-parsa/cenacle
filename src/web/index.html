@@ -27,6 +27,18 @@
             <button id="bot-compact" class="bot-compact" type="button" title="Compact this conversation in place: summarize it and continue (context drops to a few thousand tokens) instead of starting over">new</button>
           </div>
           <div id="bot-main-log" class="bot-main-log"></div>
+          <div id="bot-controls" class="bot-controls">
+            <div class="control">
+              <label for="bot-model-input">model</label>
+              <span class="combo">
+                <input id="bot-model-input" type="text" role="combobox" aria-expanded="false" aria-controls="bot-model-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="search models…" />
+                <ul id="bot-model-list" role="listbox" hidden></ul>
+              </span>
+            </div>
+            <label class="control">thinking
+              <select id="bot-thinking-select" aria-label="bot thinking level"></select>
+            </label>
+          </div>
           <form id="bot-main-form" class="bot-main-form">
             <input id="bot-main-input" type="text" placeholder="message this bot…" autocomplete="off" />
             <button id="bot-main-send" type="submit">send</button>

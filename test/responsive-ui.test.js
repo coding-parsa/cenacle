@@ -45,7 +45,7 @@ test("attack pass: Escape closes only the topmost layer; drawer traps Tab", () =
 });
 
 test("attack pass: model dropdown opens upward on short screens; long tokens wrap", () => {
-  assert.match(css, /@media \(max-height: 560px\) \{[^}]*#model-list \{ top: auto; bottom: calc\(100% \+ 4px\);/s);
+  assert.match(css, /@media \(max-height: 560px\) \{[^}]*#model-list, #bot-model-list \{ top: auto; bottom: calc\(100% \+ 4px\);/s);
   for (const sel of [".card-scope", ".card-branch", ".card-fail", ".session-row"]) {
     assert.match(css, new RegExp(`${sel.replace(".", "\\.")} \\{[^}]*overflow-wrap:\\s*anywhere`), `${sel} must wrap long tokens`);
   }
@@ -63,6 +63,14 @@ test("every 'new' button compacts in place (bot view and main header alike)", ()
 test("bot compact button disables itself while a compaction is in flight", () => {
   assert.match(app, /botCompactBtn\.disabled = true/);
   assert.match(app, /botCompactBtn\.disabled = false/);
+});
+
+test("bot view has model + thinking pickers like the main chat", () => {
+  assert.match(html, /id="bot-model-input"/);
+  assert.match(html, /id="bot-thinking-select"/);
+  assert.match(app, /\/options`\)/); // loads /api/bots/:id/options
+  assert.match(app, /sessions\/compact/);
+  assert.match(css, /#bot-model-list/);
 });
 
 test("small screens stack controls and keep targets tappable", () => {
