@@ -44,7 +44,25 @@ test("detectCommand fuzzy-matches misheard wake phrases (fa/en variants)", () =>
   assert.equal(detectCommand("لغو سناقل").command, "cancel"); // fuzzy cenacle token after cancel prefix
 });
 
+test("detectCommand hears «سنک» — what Persian ASR actually emits for cenacle (prod, 2026-12-12)", () => {
+  assert.equal(detectCommand("هی سنک").command, "start");
+  assert.equal(detectCommand("هی سنک مشکل را درست کن").command, "start");
+  assert.equal(detectCommand("تمام سنک").command, "end");
+  assert.equal(detectCommand("تأیید سنک").command, "confirm");
+  assert.equal(detectCommand("لغو سنک").command, "cancel");
+  assert.equal(detectCommand("هی سینک").command, "start"); // سینک is within edit distance 1 of سنک — intentional rescue
+});
+
+test("session wakes on «هی سنک» and strips it from the draft", () => {
+  const f = fakeSession();
+  f.session.enable("fa");
+  f.session.hear({ text: "هی سنک سلام دنیا", final: true });
+  assert.equal(f.session.state, "recording");
+  assert.equal(f.session.draft, "سلام دنیا");
+});
+
 test("detectCommand fuzzy does not fire on lookalikes without the prefix", () => {
+  assert.equal(detectCommand("سنک را دیدم"), null); // سنک alone, no wake prefix
   assert.equal(detectCommand("هی سلام دنیا"), null);
   assert.equal(detectCommand("hey universe"), null);
   assert.equal(detectCommand("سناکل را دوست دارم"), null); // cenacle alone, no wake prefix

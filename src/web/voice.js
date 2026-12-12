@@ -20,14 +20,17 @@ export function normalizeSpeech(text) {
 }
 
 const RAW_PHRASES = {
-  start: ["hey cenacle", "هی سناکل", "هی سیناکل", "هی کناکل"],
-  end: ["end cenacle", "تمام سناکل", "تمام سیناکل", "تمام کناکل", "سناکل تمام", "کناکل تمام", "پایان سناکل", "پایان کناکل"],
+  // «سنک» is what Persian ASR actually emits for "cenacle" (prod, owner
+  // report 2026-12-12: "هی سنک می‌شنوه") — first-class phrase, not just fuzzy.
+  start: ["hey cenacle", "هی سناکل", "هی سیناکل", "هی کناکل", "هی سنک"],
+  end: ["end cenacle", "تمام سناکل", "تمام سیناکل", "تمام کناکل", "سناکل تمام", "کناکل تمام", "پایان سناکل", "پایان کناکل", "تمام سنک", "سنک تمام", "پایان سنک"],
   confirm: [
     "ok cenacle", "okay cenacle", "send cenacle",
     "تأیید سناکل", "تایید سناکل", "تأیید کناکل", "تایید کناکل",
     "ارسال سناکل", "ارسال کناکل", "باشه سناکل", "باشه کناکل",
+    "تأیید سنک", "تایید سنک", "ارسال سنک", "باشه سنک",
   ],
-  cancel: ["cancel cenacle", "لغو سناکل", "لغو کناکل", "کنسل سناکل", "کنسل کناکل"],
+  cancel: ["cancel cenacle", "لغو سناکل", "لغو کناکل", "کنسل سناکل", "کنسل کناکل", "لغو سنک", "کنسل سنک"],
 };
 
 export const COMMAND_PHRASES = Object.fromEntries(
@@ -57,7 +60,7 @@ function editDistance(a, b) {
   return dp[a.length][b.length];
 }
 
-const CENACLE_TOKENS = ["cenacle", "سناکل", "سیناکل", "کناکل"];
+const CENACLE_TOKENS = ["cenacle", "سناکل", "سیناکل", "کناکل", "سنک"];
 const FUZZY_PREFIXES = {
   start: ["hey", "هی", "ای"],
   end: ["end", "تمام", "پایان"],

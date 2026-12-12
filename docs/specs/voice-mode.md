@@ -30,10 +30,14 @@ stripped from the draft.
 
 | Command | English | فارسی |
 |---|---|---|
-| start | `hey cenacle` | `هی سناکل` (also سیناکل/کناکل) |
-| end | `end cenacle` | `تمام سناکل` (also سناکل تمام…) |
-| confirm | `ok cenacle`, `send cenacle` | `تأیید سناکل`, `ارسال سناکل` |
-| cancel | `cancel cenacle` | `لغو سناکل`, `کنسل سناکل` |
+| start | `hey cenacle` | `هی سنک` (also سناکل/سیناکل/کناکل) |
+| end | `end cenacle` | `تمام سنک` (also سناکل تمام…) |
+| confirm | `ok cenacle`, `send cenacle` | `تأیید سنک`, `ارسال سنک` |
+| cancel | `cancel cenacle` | `لغو سنک`, `کنسل سنک` |
+
+Persian ASR (Google fa-IR) hears "cenacle" as «سنک» in practice (owner
+prod report 2026-12-12), so سنک is a first-class bank token alongside
+سناکل; fuzzy matching (joined/split/one-letter-off) remains as fallback.
 
 ## State machine (client-side, `src/web/voice.js` VoiceSession)
 
