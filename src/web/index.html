@@ -15,7 +15,7 @@
           <button id="board-toggle" type="button" aria-expanded="false" aria-controls="board">board<span id="board-badge" class="board-badge" hidden></span></button>
           <span id="stats" class="stats"></span>
           <button id="settings-toggle" type="button" aria-expanded="false" aria-controls="settings">settings</button>
-          <button id="new-session" type="button" title="Start a fresh session (the old one stays on disk)">new</button>
+          <button id="new-session" type="button" title="Compact this conversation in place (summarize and continue — not a fresh start)">new</button>
           <button id="clear-queue" type="button" hidden>clear queue</button>
           <button id="stop" type="button" hidden>stop</button>
         </header>
@@ -24,7 +24,7 @@
           <div class="bot-view-head">
             <span id="bot-view-title"></span>
             <nav id="bot-tabs" class="bot-tabs" aria-label="switch bot"></nav>
-            <button id="bot-compact" class="bot-compact" type="button" title="Compact this conversation in place: summarize it and continue (context drops to a few thousand tokens) instead of starting over">compact</button>
+            <button id="bot-compact" class="bot-compact" type="button" title="Compact this conversation in place: summarize it and continue (context drops to a few thousand tokens) instead of starting over">new</button>
           </div>
           <div id="bot-main-log" class="bot-main-log"></div>
           <form id="bot-main-form" class="bot-main-form">

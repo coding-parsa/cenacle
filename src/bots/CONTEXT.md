@@ -20,11 +20,12 @@ the lifecycle: allowed roots, git init, identity).
   home), the last opened bot is restored on reload, and transcript
   reads bypass the send queue once loaded so replies stream in live
   (optimistic send bubble + 1s poll). The bot view header carries a
-  "compact" button (POST /api/bots/:id/sessions/compact) that compacts
+  "new" button (POST /api/bots/:id/sessions/compact) that compacts
   the conversation in place — pi summarizes it and the same session
   continues with a few thousand tokens of context — instead of a
-  fresh start from zero (the earlier new-chat reset was replaced at
-  the owner's request, 2026-12-12).
+  fresh start from zero. The label stays "new" everywhere (the main
+  header's "new" button does the same via POST /api/compact); only
+  the behavior is compact (owner's call, 2026-12-12).
 - Monorepo section bots: a bot may live in a subfolder of a bigger repo;
   it records the repo `root` separately from its folder `path`, chats
   from its folder but executes cards at the root with repo-relative

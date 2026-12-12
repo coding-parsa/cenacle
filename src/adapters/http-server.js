@@ -517,6 +517,20 @@ export function createHttpServer({
         return sendJson(res, /busy/.test(err.message) ? 409 : 500, { error: err.message });
       }
     }
+    if (pathname === "/api/compact") {
+      if (req.method !== "POST") return methodNotAllowed(res, "POST");
+      if (typeof service.compactNow !== "function") return sendJson(res, 404, { error: "compact unavailable" });
+      try {
+        const result = await service.compactNow();
+        return sendJson(res, 200, {
+          ok: true,
+          tokensBefore: result?.tokensBefore ?? null,
+          estimatedTokensAfter: result?.estimatedTokensAfter ?? null,
+        });
+      } catch (err) {
+        return sendJson(res, /busy/.test(err.message) ? 409 : 400, { error: err.message });
+      }
+    }
     if (pathname === "/api/abort") {
       if (req.method !== "POST") return methodNotAllowed(res, "POST");
       try {

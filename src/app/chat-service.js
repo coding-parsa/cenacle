@@ -176,6 +176,20 @@ export class ChatService {
    * live context estimate passes the threshold, ask pi to compact once.
    * pi's own auto-compaction stays untouched; this is only the tripwire.
    */
+  async doCompact() {
+    const result = await this.engine.compact();
+    this.receive({
+      type: "notice",
+      level: "info",
+      text: `compacted: ${result.tokensBefore} → ~${result.estimatedTokensAfter} tokens`,
+    });
+    return result;
+  }
+
+  skipCompactNotice(err) {
+    this.receive({ type: "notice", level: "warning", text: `auto-compact skipped: ${err.message}` });
+  }
+
   maybeCompact() {
     const threshold = this.compactionThresholdTokens;
     if (!threshold || !this.engine.sessionStats || !this.engine.compact) return this.compactionPromise;
@@ -186,14 +200,35 @@ export class ChatService {
         const stats = await this.engine.sessionStats();
         const tokens = stats && stats.contextUsage ? stats.contextUsage.tokens : null;
         if (tokens == null || tokens <= threshold) return;
-        const result = await this.engine.compact();
-        this.receive({
-          type: "notice",
-          level: "info",
-          text: `compacted: ${result.tokensBefore} → ~${result.estimatedTokensAfter} tokens`,
-        });
+        await this.doCompact();
       } catch (err) {
-        this.receive({ type: "notice", level: "warning", text: `auto-compact skipped: ${err.message}` });
+        this.skipCompactNotice(err);
+      } finally {
+        this.compacting = false;
+      }
+    })();
+    return this.compactionPromise;
+  }
+
+  /**
+   * Compact on demand (the header's "new" button): summarize in place and
+   * continue the same conversation — never a fresh start from zero. Refuses
+   * while a reply is working or a compaction is already running; pi's own
+   * refusals (e.g. session too small) surface as a warning notice + throw.
+   */
+  async compactNow() {
+    if (this.snapshot().status === "working") {
+      throw new Error("agent is busy — wait for the current reply before compacting");
+    }
+    if (this.compacting) throw new Error("agent is busy — compaction already running");
+    if (!this.engine.compact) throw new Error("engine cannot compact");
+    this.compacting = true;
+    this.compactionPromise = (async () => {
+      try {
+        return await this.doCompact();
+      } catch (err) {
+        this.skipCompactNotice(err);
+        throw err;
       } finally {
         this.compacting = false;
       }

@@ -52,9 +52,10 @@ test("attack pass: model dropdown opens upward on short screens; long tokens wra
   assert.match(css, /\.main-col > \* \{ min-width: 0; \}/); // no min-content chain can widen the column
 });
 
-test("bot header button compacts in place (no fresh-start reset); tabs row stays compact at 320px", () => {
-  assert.match(html, /id="bot-compact"/);
+test("every 'new' button compacts in place (bot view and main header alike)", () => {
+  assert.match(html, /id="bot-compact"[^>]*>new<\/button>/); // label: new — action: compact
   assert.match(app, /sessions\/compact/);
+  assert.match(app, /fetch\("\/api\/compact"/); // the main header's new button compacts too
   assert.doesNotMatch(app, /botFreshSession/); // compacting keeps the same session file: no fresh-state to track
   assert.match(css, /\.bot-tabs \{ flex: 1 1 0%/); // basis 0: tabs shrink/scroll instead of wrapping the button to its own row
 });

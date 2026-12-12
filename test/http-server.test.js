@@ -49,6 +49,13 @@ function fakeService() {
       service.news += 1;
       return { cancelled: false };
     },
+    compactions: 0,
+    compactBusy: false,
+    async compactNow() {
+      if (service.compactBusy) throw new Error("agent is busy — wait for the current reply before compacting");
+      service.compactions += 1;
+      return { tokensBefore: 100, estimatedTokensAfter: 5 };
+    },
     listSessions() {
       return [{ file: "/tmp/s/a.jsonl", id: "a", name: "Alpha", messages: 2, mtime: 1 }];
     },
@@ -414,6 +421,23 @@ test("bot sessions endpoints list and switch a bot's conversations", async () =>
   assert.equal((await fetch(`${url}/api/bots/b1/sessions`, { method: "POST" })).status, 405);
   assert.equal((await fetch(`${url}/api/bots/b1/sessions/switch`)).status, 405);
   assert.deepEqual(calls[0], ["transcript", "b1"]);
+  await server.stop();
+});
+
+test("POST /api/compact compacts the main conversation on demand (the new button's action)", async () => {
+  const svc = fakeService();
+  const { server, url } = await makeServer(svc);
+  const done = await fetch(`${url}/api/compact`, { method: "POST" });
+  assert.equal(done.status, 200);
+  const body = await done.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.tokensBefore, 100);
+  assert.equal(svc.compactions, 1);
+  assert.equal(svc.news, 0); // compacting never starts a fresh session
+
+  svc.compactBusy = true;
+  assert.equal((await fetch(`${url}/api/compact`, { method: "POST" })).status, 409);
+  assert.equal((await fetch(`${url}/api/compact`)).status, 405);
   await server.stop();
 });
 

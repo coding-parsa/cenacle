@@ -199,11 +199,17 @@ input.addEventListener("keydown", (event) => {
 
 stopBtn.addEventListener("click", () => fetch("/api/abort", { method: "POST" }));
 
+// The header's "new" button compacts in place (like the bot view's): the
+// conversation continues summarized — it never starts over from zero anymore.
 newSessionBtn.addEventListener("click", async () => {
-  if (!window.confirm("Start a new session? The current transcript stays in pi's session file.")) return;
-  await fetch("/api/new-session", { method: "POST" }).catch(() => null);
-  await loadOptions();
-  await loadBoard();
+  if (!window.confirm("Compact this conversation? It will be summarized in place and continue — not started from zero.")) return;
+  newSessionBtn.disabled = true;
+  try {
+    await fetch("/api/compact", { method: "POST" }).catch(() => null);
+    // the compacted/skipped notice arrives over SSE either way
+  } finally {
+    newSessionBtn.disabled = false;
+  }
 });
 
 clearQueueBtn.addEventListener("click", async () => {

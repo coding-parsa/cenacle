@@ -204,6 +204,35 @@ test("no compaction under the threshold or when it is off", async () => {
   assert.equal(engine.compactions, 0);
 });
 
+test("compactNow compacts on demand regardless of threshold, keeps history, and notices", async () => {
+  const { engine, service } = make(); // threshold off by default in make()
+  service.receive({ type: "user_message", text: "keep me" });
+  const result = await service.compactNow();
+  assert.equal(engine.compactions, 1);
+  assert.equal(result.tokensBefore, 500);
+  const snap = service.snapshot();
+  assert.ok(snap.messages.some((m) => m.blocks.some((b) => b.text === "keep me"))); // in place, not from zero
+  const notices = snap.messages.flatMap((m) => m.blocks).filter((b) => b.kind === "notice").map((b) => b.text);
+  assert.ok(notices.some((t) => /compacted: 500/.test(t)), notices.join("|"));
+});
+
+test("compactNow refuses while working and surfaces a pi refusal without losing history", async () => {
+  const { engine, service } = make();
+  service.receive({ type: "user_message", text: "still here" });
+  service.receive({ type: "turn_started" });
+  await assert.rejects(() => service.compactNow(), /busy/);
+  service.receive({ type: "settled" });
+  await service.compactionPromise;
+  engine.compact = async () => {
+    throw new Error("Nothing to compact (session too small)");
+  };
+  await assert.rejects(() => service.compactNow(), /Nothing to compact/);
+  const snap = service.snapshot();
+  assert.ok(snap.messages.some((m) => m.blocks.some((b) => b.text === "still here")));
+  const notices = snap.messages.flatMap((m) => m.blocks).filter((b) => b.kind === "notice").map((b) => b.text);
+  assert.ok(notices.some((t) => /Nothing to compact/.test(t)), notices.join("|"));
+});
+
 test("the threshold rides in the snapshot and options", async () => {
   const { service } = make();
   service.setCompactionThreshold(1234);
