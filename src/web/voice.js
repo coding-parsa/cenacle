@@ -84,7 +84,11 @@ export function stripCommands(text) {
  *  tables flattened, emphasis markers gone, length capped. */
 export function stripForSpeech(text, { maxChars = 1500, continued = "" } = {}) {
   let t = String(text ?? "");
-  t = t.replace(/```[\s\S]*?```/g, " ").replace(/~~~[\s\S]*?~~~/g, " ");
+  t = t
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/~~~[\s\S]*?~~~/g, " ")
+    .replace(/```[\s\S]*$/, " ") // unclosed fence: code to end of text is never speech
+    .replace(/~~~[\s\S]*$/, " ");
   t = t.replace(/!\[[^\]]*\]\([^)]*\)/g, " ");
   t = t.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");
   t = t.replace(/\[([^\]]*)\]\[[^\]]*\]/g, "$1");

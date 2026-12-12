@@ -45,7 +45,7 @@ export default function directorTools(pi) {
         const file = process.env.CENACLE_VOICE_FILE || process.env.PIDESK_MINI_VOICE_FILE || "";
         if (!file) return;
         const mode = JSON.parse(fs.readFileSync(file, "utf8"));
-        if (!mode?.on) return;
+        if (!mode?.on || typeof event?.systemPrompt !== "string") return;
         return { systemPrompt: `${event.systemPrompt}${mode.lang === "en" ? VOICE_EN : VOICE_FA}` };
       } catch {
         return; // missing/corrupt flag file: voice off, never break the turn

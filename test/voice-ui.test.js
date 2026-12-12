@@ -24,6 +24,9 @@ test("voice wiring: session, recognition adapter, TTS adapter, persistence, flag
   assert.match(app, /source: "voice"/);
   assert.match(app, /collectSpeakable/);
   assert.match(app, /mainSpokenPrimed/);
+  assert.match(app, /spokenKeysBot\.clear\(\)/); // per-bot spoken keys don't leak across bot switches
+  assert.match(app, /Recognition keeps stopping/); // retry exhaustion is loud, not silent
+  assert.match(app, /synth\.pending/); // TTS settle delay after cancel
   assert.match(app, /stripForSpeech/);
   assert.match(app, /speakNow|stopSpeakingNow/);
 });

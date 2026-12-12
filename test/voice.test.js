@@ -53,6 +53,21 @@ test("stripForSpeech drops code/markdown and caps length", () => {
   assert.match(long, /continued on screen$/);
 });
 
+test("stripForSpeech also drops an unclosed code fence to end of text", () => {
+  assert.equal(stripForSpeech("hello ```js\ncode forever"), "hello");
+  assert.equal(stripForSpeech("```only code"), "");
+});
+
+test("interim end phrase does not finalize recording; the final one does", () => {
+  const f = fakeSession();
+  f.session.enable("en");
+  f.session.hear({ text: "hey cenacle some words", final: true });
+  f.session.hear({ text: "end cenacle", final: false });
+  assert.equal(f.session.state, "recording");
+  f.session.hear({ text: "end cenacle", final: true });
+  assert.equal(f.session.state, "readback");
+});
+
 test("splitForSpeech chunks long text into bounded pieces", () => {
   const chunks = splitForSpeech("One sentence here. Another one follows! " + "word ".repeat(120));
   assert.ok(chunks.length > 1);

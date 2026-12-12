@@ -60,6 +60,8 @@ test("before_agent_start appends the voice paragraph only when the flag file is 
     assert.match(fa.systemPrompt, /حالت صوتی/);
     fs.writeFileSync(file, JSON.stringify({ on: true, lang: "en" }));
     assert.match((await fn({ systemPrompt: "BASE" })).systemPrompt, /Voice mode/);
+    fs.writeFileSync(file, JSON.stringify({ on: true, lang: "fa" }));
+    assert.equal(await fn({}), undefined); // no systemPrompt in event: never inject "undefined"
     fs.writeFileSync(file, "{corrupt");
     assert.equal(await fn({ systemPrompt: "BASE" }), undefined);
     fs.rmSync(file);

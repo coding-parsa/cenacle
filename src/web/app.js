@@ -899,7 +899,10 @@ function speakAdapter(text, onend) {
       done();
     }
   };
-  nextChunk();
+  // Right after a cancel(), Chrome can swallow the first utterance:
+  // give the speech queue a beat to settle before the first chunk.
+  if (synth.speaking || synth.pending) setTimeout(nextChunk, 60);
+  else nextChunk();
 }
 function stopSpeakAdapter() {
   ttsToken += 1;
@@ -947,7 +950,17 @@ function ensureRecognition() {
       clearTimeout(recognitionRestart);
       recognitionRestart = setTimeout(() => {
         recognitionErrors += 1;
-        if (recognitionErrors < 12) ensureRecognition();
+        if (recognitionErrors < 12) {
+          ensureRecognition();
+        } else {
+          // Retrying forever in silence would leave the bar claiming we
+          // are listening while nothing is: fail loud instead.
+          setVoiceNotice(
+            voiceLangNow === "en"
+              ? "Recognition keeps stopping — toggle voice off and on again."
+              : "تشخیص صدا مدام قطع می‌شود — صوت را خاموش و دوباره روشن کن.",
+          );
+        }
       }, 250);
     }
   };
@@ -955,7 +968,14 @@ function ensureRecognition() {
   try {
     rec.start();
   } catch {
+    // Some browsers refuse start() without a user gesture (auto-restore
+    // on page load): say so instead of looking like we are listening.
     recognition = null;
+    if (voiceEnabled) {
+      setVoiceNotice(
+        voiceLangNow === "en" ? "Tap the voice toggle to start the microphone." : "برای شروع میکروفون، دکمه‌ی صوت را بزن.",
+      );
+    }
   }
 }
 function startRecognitionLoop() {
@@ -1112,6 +1132,9 @@ function sessionMoreRow(label, onClick) {
  */
 function setBotView(bot) {
   voiceSession.stopSpeakingNow(); // switching views silences the previous view's speech
+  spokenKeysBot.clear(); // spoken keys are per bot-view session; never suppress a fresh bot's replies
+  navBot = new MessageNavigator();
+  botSpokenPrimedGen = -1;
   botViewGeneration += 1;
   document.querySelector(".shell")?.classList.toggle("bot-mode", !!bot);
   document.getElementById("bot-view").hidden = !bot;

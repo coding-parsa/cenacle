@@ -481,7 +481,9 @@ export function createHttpServer({
           return sendJson(res, err.status || 400, { error: err.message });
         }
         try {
-          return sendJson(res, 200, voiceMode.set(body));
+          const modeNow = voiceMode.set(body);
+          if (audit) await audit.record({ actor: "system", type: "voice_mode_changed", on: modeNow.on, lang: modeNow.lang });
+          return sendJson(res, 200, modeNow);
         } catch (err) {
           return sendJson(res, 400, { error: err.message });
         }

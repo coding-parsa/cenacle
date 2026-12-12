@@ -141,6 +141,7 @@ test("run endpoint reports the real disposition: blocked dep is refused, unmet d
 test("voice-mode endpoints validate and persist; prompt/bot-send carry source", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pidesk-voice-"));
   const voiceMode = new VoiceModeStore({ file: path.join(dir, "voice-mode.json") });
+  const audit = new AuditLog({ dir: path.join(dir, "audit") });
   const sentToBot = [];
   const fakeBots = {
     listBots: () => [],
@@ -149,7 +150,7 @@ test("voice-mode endpoints validate and persist; prompt/bot-send carry source", 
       return "bot reply";
     },
   };
-  const { server, service, url } = await makeServer(fakeService(), { voiceMode, bots: fakeBots });
+  const { server, service, url } = await makeServer(fakeService(), { voiceMode, bots: fakeBots, audit });
   const json = { "content-type": "application/json" };
   const get0 = await (await fetch(`${url}/api/voice-mode`)).json();
   assert.deepEqual(get0, { on: false, lang: "fa" });
@@ -157,6 +158,9 @@ test("voice-mode endpoints validate and persist; prompt/bot-send carry source", 
   assert.equal(set.status, 200);
   assert.deepEqual(await set.json(), { on: true, lang: "en" });
   assert.deepEqual(voiceMode.get(), { on: true, lang: "en" });
+  const auditEvents = (await audit.read({ type: "voice_mode_changed" })).events;
+  assert.equal(auditEvents.length, 1);
+  assert.deepEqual([auditEvents[0].on, auditEvents[0].lang], [true, "en"]);
   for (const bad of [{ on: "yes" }, { on: true, lang: "de" }, {}]) {
     const res = await fetch(`${url}/api/voice-mode`, { method: "POST", headers: json, body: JSON.stringify(bad) });
     assert.equal(res.status, 400, JSON.stringify(bad));
