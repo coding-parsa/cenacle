@@ -353,7 +353,7 @@ export class BotService {
         : "";
     const homeNote =
       relHome && !relHome.startsWith("..")
-        ? `\nYour folder is ${relHome}/ inside the repo at ${bot.root}. Card scopes are paths relative to the repo root — keep your cards under ${relHome}/ unless the user asks otherwise.`
+        ? `\nYou are a SECTION BOT: an independent director for one section of a bigger repo. Your folder is ${relHome}/ inside the repo at ${bot.root}. Card scopes are paths relative to the repo root — keep your cards under ${relHome}/ unless the user asks otherwise.`
         : "";
     engine = this.engineFactory({
       name: bot.name,

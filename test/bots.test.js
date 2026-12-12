@@ -330,6 +330,7 @@ test("a bot for a monorepo section records the repo root and is told scopes are 
   assert.equal(engines.length, 1);
   assert.equal(engines[0].opts.cwd, section); // chat happens in the section folder
   assert.match(engines[0].opts.appendSystemPrompt, /relative to the repo root/);
+  assert.match(engines[0].opts.appendSystemPrompt, /SECTION BOT/); // the bot knows the term applies to it, in English or Persian
   assert.match(engines[0].opts.appendSystemPrompt, /src\/lms\//);
 
   // legacy records without a stored root resolve dynamically

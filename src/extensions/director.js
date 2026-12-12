@@ -144,7 +144,7 @@ export default function directorTools(pi) {
     name: "bot_add",
     label: "Add a bot",
     description:
-      "Add a named bot bound to a folder path (the user never needs to know about git: if the folder has no repo, one is initialized with a safe first commit). Give it an identity: who it is and what it owns.",
+      "Add a named bot bound to a folder path (the user never needs to know about git: if the folder has no repo, one is initialized with a safe first commit). Give it an identity: who it is and what it owns. For a SECTION BOT (user may say section bot / سکشن بات: a subfolder of a monorepo such as abcezam/src/lms), pass the section folder itself and name it <parent>/<section> (abcezam/lms): the harness records the repo root, spawns no nested repo, confines its cards to the folder, and tells the bot its scopes are repo-relative.",
     parameters: {
       type: "object",
       properties: {
