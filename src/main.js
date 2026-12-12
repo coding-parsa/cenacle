@@ -137,7 +137,9 @@ const runner = new WorkerRunner({
     }),
   resolveRepoDir: async (card) => {
     if (!card.botId) return engine.opts.cwd;
-    return botStore.getBot(card.botId).path;
+    // Section bots (monorepo subfolders) execute at their repo root: scopes
+    // and worktrees are repo-relative even though the bot chats from its folder.
+    return bots.repoRootFor(botStore.getBot(card.botId));
   },
 });
 const scheduler = new CardScheduler({

@@ -308,6 +308,36 @@ test("transcript reads return live progress without queueing behind an in-flight
   }
 });
 
+test("a bot for a monorepo section records the repo root and is told scopes are repo-relative", async () => {
+  const root = tempRoot();
+  const mono = path.join(root, "mono");
+  fs.mkdirSync(path.join(mono, "src", "lms"), { recursive: true });
+  git(mono, ["init", "-q", "-b", "main"]);
+  git(mono, ["config", "user.email", "t@example.com"]);
+  git(mono, ["config", "user.name", "Tester"]);
+  fs.writeFileSync(path.join(mono, "src", "lms", "a.txt"), "lms\n");
+  git(mono, ["add", "."]);
+  git(mono, ["commit", "-qm", "base"]);
+  const { service, engines } = makeService(root);
+
+  const section = path.join(mono, "src", "lms");
+  const bot = await service.addBot({ name: "abcezam/lms", path: section, identity: "You own the LMS section." });
+  assert.equal(bot.path, section);
+  assert.equal(fs.realpathSync(bot.root), fs.realpathSync(mono)); // repo root, not the section folder
+  assert.equal(fs.existsSync(path.join(section, ".git")), false); // no nested repo spawned
+
+  await service.send(bot.id, "hello");
+  assert.equal(engines.length, 1);
+  assert.equal(engines[0].opts.cwd, section); // chat happens in the section folder
+  assert.match(engines[0].opts.appendSystemPrompt, /relative to the repo root/);
+  assert.match(engines[0].opts.appendSystemPrompt, /src\/lms\//);
+
+  // legacy records without a stored root resolve dynamically
+  const legacy = { id: "b9", name: "legacy", path: section, identity: "" };
+  assert.equal(fs.realpathSync(await service.repoRootFor(legacy)), fs.realpathSync(mono));
+  assert.equal(await service.repoRootFor({ path: mono }), mono);
+});
+
 test("adding a bot to a fresh path inits git, commits a HEAD, and keeps identity", async () => {
   const root = tempRoot();
   const { service, engines } = makeService(root);

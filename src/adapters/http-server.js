@@ -354,8 +354,29 @@ export function createHttpServer({
         return sendJson(res, err.status || 400, { error: err.message });
       }
       try {
-        if (body.botId && bots && !bots.listBots().some((b) => b.id === body.botId || b.name === body.botId)) {
+        const sectionBot =
+          body.botId && bots
+            ? bots.listBots().find((b) => b.id === body.botId || b.name === body.botId)
+            : null;
+        if (body.botId && bots && !sectionBot) {
           return sendJson(res, 400, { error: `unknown bot: ${body.botId}` });
+        }
+        // A monorepo section bot (folder inside a bigger repo) may only claim
+        // cards inside its section — cross-section work belongs to the parent
+        // bot that owns the whole repo.
+        if (sectionBot?.root && sectionBot.path !== sectionBot.root && Array.isArray(body.scope)) {
+          const rel = path.relative(sectionBot.root, sectionBot.path).split(path.sep).join("/");
+          if (rel && !rel.startsWith("..")) {
+            const outside = body.scope.find((s) => {
+              const p = String(s).replace(/^\.\//, "").replace(/\/+$/, "");
+              return p !== rel && !p.startsWith(`${rel}/`);
+            });
+            if (outside) {
+              return sendJson(res, 400, {
+                error: `card scope ${outside} is outside this bot's section (${rel}/) — use the parent bot for cross-section work`,
+              });
+            }
+          }
         }
         const botBaseSha = body.botId && bots?.headSha ? await bots.headSha(body.botId) : null;
         // A bot-bound card must never inherit the main repo's HEAD as its

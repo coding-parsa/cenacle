@@ -66,7 +66,7 @@ export class BotStore {
     return max + 1;
   }
 
-  async createBot({ name, path: botPath, identity = "" }) {
+  async createBot({ name, path: botPath, identity = "", root = null }) {
     if (!this.loaded) await this.load();
     const trimmed = String(name || "").trim();
     if (!trimmed) throw new BotError("bot name is required");
@@ -78,6 +78,9 @@ export class BotStore {
       id: `b${this.nextSeq()}`,
       name: trimmed,
       path: resolved,
+      // Repo root this bot's folder lives in: equal to path for a repo-root
+      // bot, an ancestor for a monorepo section bot (scopes stay repo-relative).
+      root: root ? path.resolve(String(root)) : resolved,
       identity: String(identity || ""),
       createdAt: this.now(),
     };

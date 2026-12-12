@@ -291,7 +291,8 @@ export class BotService {
       identity && String(identity).trim()
         ? String(identity)
         : `You are ${name}, the director of ${resolved}. You plan work in this repo into board cards (they run in this repo by default), run them with the board tools, and report results honestly. You never edit files yourself — workers do. If a card fails, report it; do not retry the same card more than once. If the user asks about errors in this chat, check self_ui_snapshot first and answer from what it shows.`;
-    const bot = await this.store.createBot({ name, path: resolved, identity: effectiveIdentity });
+    const root = await this.repoRootFor({ path: resolved });
+    const bot = await this.store.createBot({ name, path: resolved, identity: effectiveIdentity, root });
     try {
       const prepared = await prepareRepo(resolved, bot.name);
       return { ...bot, ...prepared };
@@ -305,6 +306,29 @@ export class BotService {
 
   listBots() {
     return this.store.listBots();
+  }
+
+  /**
+   * The git toplevel containing a bot's folder (itself for repo-root bots,
+   * an ancestor for monorepo section bots). Stored at creation; computed
+   * dynamically for records predating the root field. Falls back to the
+   * bot's own path when the folder is not (yet) in a repo.
+   */
+  async repoRootFor(bot) {
+    const botPath = path.resolve(String(bot?.path || ""));
+    if (bot?.root) return path.resolve(String(bot.root));
+    if (!botPath || !fs.existsSync(botPath)) return botPath;
+    try {
+      const top = await git(botPath, ["rev-parse", "--show-toplevel"]);
+      if (!top) return botPath;
+      try {
+        return fs.realpathSync(top);
+      } catch {
+        return top;
+      }
+    } catch {
+      return botPath;
+    }
   }
 
   /** HEAD sha of the bot's repo, or null when it has no commit yet. */
@@ -321,11 +345,21 @@ export class BotService {
   engineFor(bot) {
     let engine = this.engines.get(bot.id);
     if (engine) return engine;
+    // A section bot chats from its folder, but its cards execute at the repo
+    // root with repo-relative scopes — say so, or it will scope cards wrong.
+    const relHome =
+      bot.root && bot.path !== bot.root
+        ? path.relative(bot.root, bot.path).split(path.sep).join("/")
+        : "";
+    const homeNote =
+      relHome && !relHome.startsWith("..")
+        ? `\nYour folder is ${relHome}/ inside the repo at ${bot.root}. Card scopes are paths relative to the repo root — keep your cards under ${relHome}/ unless the user asks otherwise.`
+        : "";
     engine = this.engineFactory({
       name: bot.name,
       cwd: bot.path,
       sessionDir: path.join(this.sessionRoot, bot.id),
-      appendSystemPrompt: bot.identity || undefined,
+      appendSystemPrompt: `${bot.identity || ""}${homeNote}`.trim() || undefined,
       botId: bot.id,
       tier: "standard",
     });

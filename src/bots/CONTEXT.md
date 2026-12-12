@@ -20,6 +20,13 @@ the lifecycle: allowed roots, git init, identity).
   home), the last opened bot is restored on reload, and transcript
   reads bypass the send queue once loaded so replies stream in live
   (optimistic send bubble + 1s poll).
+- Monorepo section bots: a bot may live in a subfolder of a bigger repo;
+  it records the repo `root` separately from its folder `path`, chats
+  from its folder but executes cards at the root with repo-relative
+  scopes, and the HTTP layer confines its cards to its section folder
+  (cross-section work belongs to the parent bot). Escalation cards keep
+  the originating bot. Directory depth is flat in the UI — hierarchy is
+  by delegation (bot_send), not by nesting in the registry (2026-12-12).
 - The general bot (director of directors) heads every listing but is NOT
   stored: it is the main chat session. `__general` cannot be messaged,
   given cards, or re-added at its path/name — those fail with a pointer

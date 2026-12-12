@@ -155,7 +155,7 @@ test("conflict the merger agent fixes mechanically ends merged", async () => {
 test("conflict the merger cannot fix escalates a new card and blocks the original", async () => {
   const ctx = fixture();
   const baseSha = git(ctx.repo, ["rev-parse", "main"]);
-  const card = await ctx.board.createCard({ title: "Edit a", goal: "a edited", scope: ["a.txt"], baseSha });
+  const card = await ctx.board.createCard({ title: "Edit a", goal: "a edited", scope: ["a.txt"], baseSha, botId: "b9" });
   fs.writeFileSync(path.join(ctx.repo, "a.txt"), "main line\n");
   git(ctx.repo, ["add", "."]);
   git(ctx.repo, ["commit", "-qm", "main moves a"]);
@@ -172,6 +172,7 @@ test("conflict the merger cannot fix escalates a new card and blocks the origina
   assert.equal(escalations.length, 1);
   assert.deepEqual(escalations[0].deps, [card.id]);
   assert.deepEqual(escalations[0].scope, ["a.txt"]);
+  assert.equal(escalations[0].botId, "b9"); // escalation stays with the originating bot's repo
 });
 
 test("a card whose deps are not merged refuses to run", async () => {
@@ -942,6 +943,26 @@ test("rapid model switches interleaved with turns/tools land complete in both fi
   assert.deepEqual(done.models, ["p/m0", "p/m1", "p/m2", "p/m3", "p/m4", "p/m5"]);
   assert.equal(done.activity.turns, 6);
   assert.equal(done.activity.tools, 6);
+});
+
+test("a section bot's card executes at the repo root with repo-relative scope", async () => {
+  const ctx = fixture();
+  fs.mkdirSync(path.join(ctx.repo, "lms"), { recursive: true });
+  fs.writeFileSync(path.join(ctx.repo, "lms", "a.txt"), "before\n");
+  git(ctx.repo, ["add", "."]);
+  git(ctx.repo, ["commit", "-qm", "add lms section"]);
+  const card = await ctx.board.createCard({
+    title: "LMS tweak",
+    goal: "g",
+    scope: ["lms/a.txt"],
+    botId: "b-lms",
+  });
+  const runner = runnerFor(ctx, { worker: { onPrompt: write("lms/a.txt", "after\n") } });
+  // main.js resolves a section bot to its repo root (BotService.repoRootFor)
+  runner.resolveRepoDir = async () => ctx.repo;
+  const result = await runner.runCard(card.id);
+  assert.equal(result.status, "merged");
+  assert.equal(fs.readFileSync(path.join(ctx.repo, "lms", "a.txt"), "utf8"), "after\n");
 });
 
 test("running a non-queued card throws instead of double-running", async () => {

@@ -619,6 +619,7 @@ export class WorkerRunner {
       scope: scope.length ? scope : card.scope,
       deps: [card.id],
       tier: card.tier,
+      botId: card.botId || null, // the escalation belongs to the same bot's repo/section
     });
     await this.board.setStatus(card.id, "blocked", { failReason: detail });
     return escalation;

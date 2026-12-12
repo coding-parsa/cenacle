@@ -417,6 +417,42 @@ test("bot sessions endpoints list and switch a bot's conversations", async () =>
   await server.stop();
 });
 
+test("a section bot's cards are confined to its section of the repo", async () => {
+  const sectionBot = { id: "b2", name: "abcezam/lms", path: "/repo/src/lms", root: "/repo" };
+  const fakeBots = {
+    listBots: () => [sectionBot],
+    headSha: async () => "bothead123",
+  };
+  const created = [];
+  const fakeBoard = {
+    listCards: () => [],
+    async createCard(input) {
+      created.push(input);
+      return { id: "t1", ...input };
+    },
+  };
+  const { server, url } = await makeServer(fakeService(), { board: fakeBoard, bots: fakeBots, getBaseSha: async () => "mainhead999" });
+  const json = { "content-type": "application/json" };
+
+  const inside = await fetch(`${url}/api/board/cards`, {
+    method: "POST",
+    headers: json,
+    body: JSON.stringify({ title: "T", goal: "G", scope: ["src/lms/a.ts"], botId: "b2" }),
+  });
+  assert.equal(inside.status, 201);
+  await inside.text();
+
+  const outside = await fetch(`${url}/api/board/cards`, {
+    method: "POST",
+    headers: json,
+    body: JSON.stringify({ title: "T", goal: "G", scope: ["src/seo/b.ts"], botId: "b2" }),
+  });
+  assert.equal(outside.status, 400);
+  assert.match((await outside.json()).error, /outside this bot's section/);
+  assert.equal(created.length, 1); // the confined-out card was never created
+  await server.stop();
+});
+
 test("new-session clears the board unless a card is running", async () => {
   const service = fakeService();
   let news = 0;
