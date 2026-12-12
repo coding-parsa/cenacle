@@ -348,6 +348,27 @@ test("abort during the retry delay cancels the retry", async () => {
   assert.equal(prompts, 1);
 });
 
+test("listSessions pages through the engine with a default limit of 25", async () => {
+  const { engine, service } = make();
+  let seenLimit = null;
+  engine.listSessionsPage = async (limit) => {
+    seenLimit = limit;
+    return { sessions: [{ file: "/tmp/s.jsonl", id: "s1", name: "Alpha", messages: 3 }], total: 99 };
+  };
+  const paged = await service.listSessions(7);
+  assert.equal(seenLimit, 7);
+  assert.equal(paged.total, 99);
+  await service.listSessions();
+  assert.equal(seenLimit, 25);
+});
+
+test("listSessions wraps engines without paging support", async () => {
+  const { service } = make();
+  const result = await service.listSessions(25);
+  assert.equal(result.total, 1); // the fake engine's single canned session
+  assert.equal(result.sessions.length, 1);
+});
+
 test("switchSession resets the transcript and replays the target history", async () => {
   const { engine, service } = make();
   service.receive({ type: "user_message", text: "old session" });
@@ -356,7 +377,7 @@ test("switchSession resets the transcript and replays the target history", async
   assert.deepEqual(result, { cancelled: false });
   const texts = service.snapshot().messages.flatMap((m) => m.blocks.map((b) => b.text));
   assert.deepEqual(texts, ["from alpha session"]);
-  assert.deepEqual(await service.listSessions(), [{ file: "/tmp/s.jsonl", id: "s1", name: "Alpha", messages: 3 }]);
+  assert.deepEqual((await service.listSessions()).sessions, [{ file: "/tmp/s.jsonl", id: "s1", name: "Alpha", messages: 3 }]);
 });
 
 test("newSession and switchSession refuse while a turn is running", async () => {

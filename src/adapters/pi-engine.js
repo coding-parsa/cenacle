@@ -275,6 +275,7 @@ export class PiEngine {
     this.restartAttempt = 0;
     this.stderrTail = [];
     this.selection = { model: null, thinkingLevel: null };
+    this.sessionMetaCache = new Map();
   }
 
   onEvent(listener) {
@@ -337,8 +338,8 @@ export class PiEngine {
     if ("sessionId" in state) this.selection.sessionId = state.sessionId || null;
   }
 
-  /** Sessions on disk in the session dir, newest first, with display names. Streamed: huge session files never sit whole in memory. */
-  async listSessions() {
+  /** Regular session files on disk, newest first (stat only — no content reads). */
+  async scanSessionFiles() {
     const dir = this.opts.sessionDir;
     if (!dir) return [];
     let names = [];
@@ -347,19 +348,59 @@ export class PiEngine {
     } catch {
       return [];
     }
-    const sessions = [];
+    const entries = [];
     for (const name of names) {
       const file = path.join(dir, name);
       try {
         const stat = fs.statSync(file);
         if (!stat.isFile()) continue; // FIFOs/sockets would hang the read forever
-        const meta = await this.readSessionMeta(file);
-        sessions.push({ file, id: meta.id, name: meta.name, messages: meta.messages, mtime: stat.mtimeMs });
+        entries.push({ file, mtime: stat.mtimeMs, size: stat.size });
+      } catch {
+        // vanished between readdir and stat: not ours to mourn
+      }
+    }
+    return entries.sort((a, b) => b.mtime - a.mtime);
+  }
+
+  async sessionsFor(entries) {
+    const sessions = [];
+    for (const { file, mtime, size } of entries) {
+      try {
+        // Meta is cached by (mtime, size): repeated polls over hundreds of
+        // session files stat them instead of streaming every file again.
+        const cached = this.sessionMetaCache?.get(file);
+        const meta =
+          cached && cached.mtime === mtime && cached.size === size ? cached.meta : await this.readSessionMeta(file);
+        if (this.sessionMetaCache) this.sessionMetaCache.set(file, { mtime, size, meta });
+        sessions.push({ file, id: meta.id, name: meta.name, messages: meta.messages, mtime });
       } catch {
         // an unreadable session file is skipped, never fatal to the list
       }
     }
-    return sessions.sort((a, b) => b.mtime - a.mtime);
+    return sessions;
+  }
+
+  /** Sessions on disk in the session dir, newest first, with display names. Streamed: huge session files never sit whole in memory. */
+  async listSessions() {
+    return this.sessionsFor(await this.scanSessionFiles());
+  }
+
+  /**
+   * One page of sessions: newest `limit` files (0 = all) with metadata read
+   * only for those — listing 600 sessions must not stream 600 files on
+   * every poll. The currently open session is always included when it
+   * exists, even if it falls outside the page.
+   */
+  async listSessionsPage(limit = 0) {
+    const entries = await this.scanSessionFiles();
+    const n = Number(limit);
+    const shown = Number.isFinite(n) && n > 0 ? entries.slice(0, Math.floor(n)) : [...entries];
+    const current = this.selection.sessionFile;
+    if (current && !shown.some((e) => e.file === current)) {
+      const found = entries.find((e) => e.file === current);
+      if (found) shown.push(found);
+    }
+    return { sessions: await this.sessionsFor(shown), total: entries.length };
   }
 
   async readSessionMeta(file) {

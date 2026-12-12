@@ -143,7 +143,19 @@ export function createHttpServer({
   }
 
   async function handle(req, res) {
-    const { pathname } = new URL(req.url, "http://localhost");
+    const url = new URL(req.url, "http://localhost");
+    const { pathname } = url;
+    // Session lists are paged (?limit=N, 0 = all, default 25): with hundreds
+    // of session files, neither the server nor the sidebar should chew all.
+    const parseLimit = () => {
+      const raw = url.searchParams.get("limit");
+      if (raw === null) return 25;
+      return /^\d+$/.test(raw) ? Number(raw) : null;
+    };
+    const pageResponse = (result) => {
+      const sessions = Array.isArray(result) ? result : result?.sessions || [];
+      return { sessions, total: Array.isArray(result) ? sessions.length : result?.total ?? sessions.length };
+    };
 
     if (pathname === "/api/health") {
       if (req.method !== "GET") return methodNotAllowed(res, "GET");
@@ -238,8 +250,10 @@ export function createHttpServer({
       } catch {
         return sendJson(res, 400, { error: "malformed bot id" });
       }
+      const limit = parseLimit();
+      if (limit === null) return sendJson(res, 400, { error: "limit must be a non-negative integer" });
       try {
-        return sendJson(res, 200, { sessions: await bots.listBotSessions(id) });
+        return sendJson(res, 200, pageResponse(await bots.listBotSessions(id, limit)));
       } catch (err) {
         return sendJson(res, 404, { error: err.message });
       }
@@ -295,7 +309,9 @@ export function createHttpServer({
     }
     if (pathname === "/api/sessions") {
       if (req.method !== "GET") return methodNotAllowed(res, "GET");
-      return sendJson(res, 200, { sessions: await service.listSessions() });
+      const limit = parseLimit();
+      if (limit === null) return sendJson(res, 400, { error: "limit must be a non-negative integer" });
+      return sendJson(res, 200, pageResponse(await service.listSessions(limit)));
     }
     const busyCard = () =>
       board?.listCards().find((c) => c.status === "running" || c.status === "review") || null;

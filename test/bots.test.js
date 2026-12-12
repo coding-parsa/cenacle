@@ -184,8 +184,12 @@ test("bot sessions list from disk and switch replaces the open conversation", as
   };
   const { service, engineFor } = stubService(root, behavior);
   const bot = await service.addBot({ name: "alpha", path: path.join(root, "alpha") });
-  const sessions = await service.listBotSessions(bot.id);
-  assert.deepEqual(sessions.map((s) => s.file), ["/s/new.jsonl", "/s/old.jsonl"]);
+  const page = await service.listBotSessions(bot.id);
+  assert.equal(page.total, 2);
+  assert.deepEqual(page.sessions.map((s) => s.file), ["/s/new.jsonl", "/s/old.jsonl"]);
+  const limited = await service.listBotSessions(bot.id, 1);
+  assert.equal(limited.total, 2);
+  assert.deepEqual(limited.sessions.map((s) => s.file), ["/s/new.jsonl"]);
 
   const switched = await service.switchBotSession(bot.id, "/s/old.jsonl");
   assert.equal(engineFor("alpha").switchedTo, "/s/old.jsonl");

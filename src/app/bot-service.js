@@ -190,20 +190,27 @@ export class BotService {
     return this.sessionFor(bot).chat.snapshot();
   }
 
-  /** Conversation files pi has for this bot, newest first (read from disk, no engine start). */
-  async listBotSessions(idOrName) {
+  /** Conversation files pi has for this bot, newest first (read from disk, no engine start). Paged like the main list. */
+  async listBotSessions(idOrName, limit = 25) {
     this.assertNotGeneral(idOrName);
     const bot = this.store.getBot(idOrName);
     const engine = this.engineFor(bot);
-    if (typeof engine.listSessions !== "function") return [];
-    const sessions = await engine.listSessions();
-    return (sessions || []).map((s) => ({
+    const map = (s) => ({
       file: s.file,
       id: s.id || null,
       name: s.name || null,
       messages: s.messages || 0,
       mtime: s.mtime || 0,
-    }));
+    });
+    if (typeof engine.listSessionsPage === "function") {
+      const page = await engine.listSessionsPage(limit);
+      return { sessions: (page.sessions || []).map(map), total: page.total ?? (page.sessions || []).length };
+    }
+    if (typeof engine.listSessions !== "function") return { sessions: [], total: 0 };
+    const all = await engine.listSessions();
+    const n = Number(limit);
+    const shown = Number.isFinite(n) && n > 0 ? all.slice(0, Math.floor(n)) : all;
+    return { sessions: shown.map(map), total: all.length };
   }
 
   /** Switch the bot's live pi session to another conversation file and return its transcript. */

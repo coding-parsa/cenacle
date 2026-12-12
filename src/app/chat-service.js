@@ -261,8 +261,16 @@ export class ChatService {
     });
   }
 
-  async listSessions() {
-    return this.engine.listSessions ? await this.engine.listSessions() : [];
+  /** Paged session list ({sessions, total}); limit 0 = all. Default page: newest 25. */
+  async listSessions(limit = 25) {
+    if (typeof this.engine.listSessionsPage === "function") {
+      return this.engine.listSessionsPage(limit);
+    }
+    if (typeof this.engine.listSessions !== "function") return { sessions: [], total: 0 };
+    const all = await this.engine.listSessions();
+    const n = Number(limit);
+    const shown = Number.isFinite(n) && n > 0 ? all.slice(0, Math.floor(n)) : all;
+    return { sessions: shown, total: all.length };
   }
 
   assertIdle(action) {

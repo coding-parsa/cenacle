@@ -361,10 +361,10 @@ test("bot sessions endpoints list and switch a bot's conversations", async () =>
       calls.push(["transcript", id]);
       return { status: "idle", messages: [{ role: "user", blocks: [{ kind: "text", text: "hi" }] }], queue: { steering: [], followUp: [] } };
     },
-    async listBotSessions(id) {
-      calls.push(["sessions", id]);
+    async listBotSessions(id, limit) {
+      calls.push(["sessions", id, limit]);
       if (id === "nope") throw new Error("bot not found: nope");
-      return [{ file: "/s/a.jsonl", id: "a", name: "Alpha", messages: 3, mtime: 1 }];
+      return { sessions: [{ file: "/s/a.jsonl", id: "a", name: "Alpha", messages: 3, mtime: 1 }], total: 42 };
     },
     async switchBotSession(id, file) {
       calls.push(["switch", id, file]);
@@ -382,6 +382,9 @@ test("bot sessions endpoints list and switch a bot's conversations", async () =>
 
   const sessions = await (await fetch(`${url}/api/bots/b1/sessions`)).json();
   assert.equal(sessions.sessions[0].file, "/s/a.jsonl");
+  assert.equal(sessions.total, 42);
+  assert.deepEqual(calls.find((c) => c[0] === "sessions"), ["sessions", "b1", 25]);
+  assert.equal((await fetch(`${url}/api/bots/b1/sessions?limit=xyz`)).status, 400);
   assert.equal((await fetch(`${url}/api/bots/nope/sessions`)).status, 404);
 
   const switched = await fetch(`${url}/api/bots/b1/sessions/switch`, {
@@ -441,6 +444,25 @@ test("new-session clears the board unless a card is running", async () => {
   assert.equal(blocked.status, 409);
   assert.equal(news, 1); // not called again
   assert.equal(resets, 1);
+  await server.stop();
+});
+
+test("sessions endpoint pages by limit and validates it", async () => {
+  const service = fakeService();
+  const seenLimits = [];
+  service.listSessions = async (limit) => {
+    seenLimits.push(limit);
+    return { sessions: [{ file: "/tmp/s/a.jsonl", id: "a", name: "Alpha", messages: 2, mtime: 1 }], total: 600 };
+  };
+  const { server, url } = await makeServer(service);
+  const dflt = await (await fetch(`${url}/api/sessions`)).json();
+  assert.equal(seenLimits.at(-1), 25);
+  assert.equal(dflt.total, 600);
+  assert.equal(dflt.sessions[0].name, "Alpha");
+  await fetch(`${url}/api/sessions?limit=2`);
+  assert.equal(seenLimits.at(-1), 2);
+  assert.equal((await fetch(`${url}/api/sessions?limit=-1`)).status, 400);
+  assert.equal((await fetch(`${url}/api/sessions?limit=abc`)).status, 400);
   await server.stop();
 });
 

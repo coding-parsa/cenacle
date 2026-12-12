@@ -21,6 +21,7 @@
  * @property {(text: string) => Promise<PromptResult>} steer
  * @property {() => Promise<{steering: string[], followUp: string[]}>} clearQueue
  * @property {() => Array<object>} listSessions
+ * @property {(limit?: number) => Promise<{sessions: Array<object>, total: number}>} [listSessionsPage]
  * @property {(file: string) => Promise<{cancelled: boolean}>} switchSession
  * @property {() => Promise<object>} sessionStats
  * @property {(customInstructions?: string) => Promise<object>} compact

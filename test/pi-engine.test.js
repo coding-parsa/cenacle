@@ -191,6 +191,32 @@ test("listSessions reads headers/names/counts and switch_session resets history"
   await assert.rejects(() => engine.switchSession("/etc/passwd"), /session/);
 });
 
+test("listSessionsPage returns the newest N with a total, and always includes the current session", async () => {
+  const { engine, dir } = makeEngine();
+  const sessionsDir = path.join(dir, "sessions");
+  for (let i = 0; i < 5; i += 1) {
+    const file = path.join(sessionsDir, `s${i}.jsonl`);
+    fs.writeFileSync(
+      file,
+      JSON.stringify({ type: "session", version: 3, id: `s${i}`, timestamp: "2026-01-01T00:00:00Z", cwd: dir }) + "\n",
+    );
+    const t = new Date(1_700_000_000_000 + i * 1000);
+    fs.utimesSync(file, t, t);
+  }
+  const page = await engine.listSessionsPage(2);
+  assert.equal(page.total, 5);
+  assert.deepEqual(page.sessions.map((s) => s.id), ["s4", "s3"]);
+
+  const all = await engine.listSessionsPage(0);
+  assert.equal(all.total, 5);
+  assert.equal(all.sessions.length, 5);
+
+  engine.selection.sessionFile = path.join(sessionsDir, "s0.jsonl"); // oldest, outside the page
+  const withCurrent = await engine.listSessionsPage(2);
+  assert.equal(withCurrent.total, 5);
+  assert.deepEqual(withCurrent.sessions.map((s) => s.id), ["s4", "s3", "s0"]);
+});
+
 test("a missing pi binary fails the handshake fast instead of timing out", async () => {
   const dir = tempDir();
   const engine = new PiEngine({

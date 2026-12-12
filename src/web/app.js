@@ -576,6 +576,23 @@ let currentBotId = null;
 let currentBotSessionFile = null;
 let botSessionSignature = "";
 let botViewGeneration = 0;
+// Sessions lists show the newest page by default — with hundreds of
+// session files, rendering them all (and re-rendering every poll) is
+// exactly what the user does not want. "show all" opts in, in a
+// height-capped scrollbox.
+const SESSION_PAGE_LIMIT = 25;
+let mainSessionsExpanded = false;
+let botSessionsExpanded = false;
+let mainSessionSignature = "";
+
+function sessionMoreRow(label, onClick) {
+  const btn = el("button", "session-more", label);
+  btn.type = "button";
+  btn.addEventListener("click", onClick);
+  const li = el("li", "session-more-row");
+  li.append(btn);
+  return li;
+}
 
 /**
  * Bot view swaps the main column: the bot's own chat replaces the director
@@ -625,12 +642,15 @@ async function loadBotSessions(force = false) {
   const id = currentBotId;
   const generation = botViewGeneration;
   if (!id) return;
-  const response = await fetch(`/api/bots/${encodeURIComponent(id)}/sessions`).catch(() => null);
+  const response = await fetch(
+    `/api/bots/${encodeURIComponent(id)}/sessions?limit=${botSessionsExpanded ? 0 : SESSION_PAGE_LIMIT}`,
+  ).catch(() => null);
   if (!response || !response.ok || currentBotId !== id || generation !== botViewGeneration) return;
   const data = await response.json().catch(() => null);
   if (currentBotId !== id || generation !== botViewGeneration || !data) return;
   const sessions = data.sessions || [];
-  const signature = sessions.map((s) => `${s.file}:${s.messages}:${s.mtime}`).join("|");
+  const total = data.total ?? sessions.length;
+  const signature = `${botSessionsExpanded ? 1 : 0}:${total}:${sessions.map((s) => `${s.file}:${s.messages}:${s.mtime}`).join("|")}`;
   if (!force && signature === botSessionSignature) return;
   botSessionSignature = signature;
   sessionList.replaceChildren();
@@ -673,12 +693,28 @@ async function loadBotSessions(force = false) {
     });
     sessionList.append(item);
   }
+  if (total > sessions.length) {
+    sessionList.append(
+      sessionMoreRow(`show all (${total} sessions)`, () => {
+        botSessionsExpanded = true;
+        loadBotSessions(true);
+      }),
+    );
+  } else if (botSessionsExpanded && total > SESSION_PAGE_LIMIT) {
+    sessionList.append(
+      sessionMoreRow("show fewer", () => {
+        botSessionsExpanded = false;
+        loadBotSessions(true);
+      }),
+    );
+  }
 }
 
 function backToGeneral() {
   currentBotId = null;
   currentBotSessionFile = null;
   botSessionSignature = "";
+  botSessionsExpanded = false;
   setBotView(null);
   log.scrollTop = log.scrollHeight;
   input.focus();
@@ -771,6 +807,7 @@ async function loadBots() {
       currentBotId = bot.id;
       currentBotSessionFile = null; // default: the bot's newest conversation
       botSessionSignature = "";
+      botSessionsExpanded = false;
       setBotView(bot);
       await loadBotSessions(true);
       await loadBotTranscript();
@@ -788,11 +825,18 @@ async function loadSessions() {
     await loadBotSessions();
     return;
   }
-  const response = await fetch("/api/sessions").catch(() => null);
+  const response = await fetch(`/api/sessions?limit=${mainSessionsExpanded ? 0 : SESSION_PAGE_LIMIT}`).catch(() => null);
   if (!response || !response.ok) return;
   const data = await response.json().catch(() => null);
+  const sessions = (data && data.sessions) || [];
+  const total = (data && data.total) ?? sessions.length;
+  const signature = `${mainSessionsExpanded ? 1 : 0}:${total}:${sessions
+    .map((s) => `${s.file}:${s.messages}:${s.mtime}`)
+    .join("|")}:${currentSessionFile || ""}`;
+  if (signature === mainSessionSignature) return; // unchanged: don't rebuild the list (600 rows!) every poll
+  mainSessionSignature = signature;
   sessionList.replaceChildren();
-  for (const session of (data && data.sessions) || []) {
+  for (const session of sessions) {
     const item = el(
       "li",
       `session-row${session.file === currentSessionFile ? " active" : ""}`,
@@ -809,7 +853,25 @@ async function loadSessions() {
     });
     sessionList.append(item);
   }
-  if (!sessionList.children.length) sessionList.append(el("li", "card-empty", "no sessions"));
+  if (!sessions.length) {
+    sessionList.append(el("li", "card-empty", "no sessions"));
+  } else if (total > sessions.length) {
+    sessionList.append(
+      sessionMoreRow(`show all (${total} sessions)`, () => {
+        mainSessionsExpanded = true;
+        mainSessionSignature = "";
+        loadSessions();
+      }),
+    );
+  } else if (mainSessionsExpanded && total > SESSION_PAGE_LIMIT) {
+    sessionList.append(
+      sessionMoreRow("show fewer", () => {
+        mainSessionsExpanded = false;
+        mainSessionSignature = "";
+        loadSessions();
+      }),
+    );
+  }
 }
 
 document.getElementById("board-filter").addEventListener("change", loadBoard);

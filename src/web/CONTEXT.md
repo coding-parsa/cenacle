@@ -18,6 +18,9 @@ settings panel. Plain ES modules, no build step.
 - Bots render as compact cards (avatar initial, one-line path, identity
   clamped to two lines; full text stays in tooltips/headers). The general
   bot heads the list with a "main chat" chip.
+- Sessions lists (main and per-bot) are paged server-side: newest 25 by
+  default with a "show all (N)" expander, in a height-capped scrollbox;
+  unchanged lists are not re-rendered on the 3s poll (2026-12-12).
 - Board: only active cards (queued/running/review) are always visible;
   finished cards collapse into a "history" toggle (counts of failed/
   blocked stay in its label). Each card also shows, small, the exact

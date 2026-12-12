@@ -342,7 +342,9 @@ button:hover { border-color: var(--accent); }
 .bot-session-row { font-size: 11px; padding: 4px 8px; overflow-wrap: anywhere; }
 .card-empty { color: var(--dim); }
 .sessions-heading { margin-top: 16px; }
-#session-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+#session-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: 264px; overflow-y: auto; }
+.session-more { width: 100%; text-align: left; color: var(--dim); font-size: 11px; padding: 4px 8px; }
+.session-more:hover { color: var(--text); }
 .session-row { padding: 4px 8px; border-radius: 6px; cursor: pointer; color: var(--dim); }
 .session-row:hover { background: var(--panel); color: var(--text); }
 .session-row.active { color: var(--accent); background: var(--panel); }
