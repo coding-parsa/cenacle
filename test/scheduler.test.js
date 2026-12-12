@@ -119,6 +119,128 @@ test("memory pressure defers starts until pump re-checks (no stall, no fixed cap
   assert.deepEqual(board.listCards().map((c) => c.status), ["merged", "merged", "merged", "merged"]);
 });
 
+// ---- attack pass: edge cases around no-cap/auto-start/memory ----
+
+const settleWithin = (promise, ms = 800) =>
+  Promise.race([promise, new Promise((r) => setTimeout(() => r({ status: "__hung__" }), ms))]);
+
+test("attack: enqueue of an unknown card settles failed instead of hanging", async () => {
+  const board = tempBoard();
+  const scheduler = new CardScheduler({ board, runner: fakeRunner(board) });
+  const result = await settleWithin(scheduler.enqueue("nope"));
+  assert.equal(result.status, "failed");
+});
+
+test("attack: a card whose dep vanished (corrupt board) settles blocked instead of hanging", async () => {
+  const board = tempBoard();
+  const a = await board.createCard(card({ deps: [] }));
+  await board.updateCard(a.id, { deps: ["t999"] }); // only possible via corrupt/hand-edited state
+  const scheduler = new CardScheduler({ board, runner: fakeRunner(board) });
+  const result = await settleWithin(scheduler.enqueue(a.id));
+  assert.equal(result.status, "blocked");
+});
+
+test("attack: enqueue after auto-start already finished settles with the terminal status", async () => {
+  const board = tempBoard();
+  const a = await board.createCard(card());
+  const runner = fakeRunner(board, { delayMs: 5 });
+  const scheduler = new CardScheduler({ board, runner, availableBytes: () => 1 << 30 });
+  scheduler.pump();
+  for (let i = 0; i < 100 && board.getCard(a.id).status !== "merged"; i++) await new Promise((r) => setTimeout(r, 5));
+  const result = await settleWithin(scheduler.enqueue(a.id));
+  assert.equal(result.status, "merged");
+  assert.deepEqual(runner.state.order, [a.id]); // exactly one execution, ever
+});
+
+test("attack: static memory capacity admits in waves and never exceeds it", async () => {
+  const board = tempBoard();
+  const ids = [];
+  for (let i = 0; i < 7; i++) ids.push((await board.createCard(card({ title: `C${i}`, scope: [`f${i}.txt`] }))).id);
+  const runner = fakeRunner(board, { delayMs: 30 });
+  const scheduler = new CardScheduler({ board, runner, perWorkerBytes: 100, availableBytes: () => 300 });
+  await Promise.all(ids.map((id) => scheduler.enqueue(id)));
+  assert.ok(runner.state.max <= 3, `max concurrent ${runner.state.max} exceeded capacity 3`);
+  assert.deepEqual(board.listCards().map((c) => c.status), ids.map(() => "merged"));
+});
+
+test("attack: a throwing memory probe never blocks admission", async () => {
+  const board = tempBoard();
+  const ids = [];
+  for (let i = 0; i < 5; i++) ids.push((await board.createCard(card({ title: `C${i}`, scope: [`f${i}.txt`] }))).id);
+  const runner = fakeRunner(board, { delayMs: 30 });
+  const scheduler = new CardScheduler({
+    board,
+    runner,
+    availableBytes: () => {
+      throw new Error("probe boom");
+    },
+  });
+  await Promise.all(ids.map((id) => scheduler.enqueue(id)));
+  assert.equal(runner.state.max, 5);
+});
+
+test("attack: zero reported memory still progresses, serially", async () => {
+  const board = tempBoard();
+  const ids = [];
+  for (let i = 0; i < 4; i++) ids.push((await board.createCard(card({ title: `C${i}`, scope: [`f${i}.txt`] }))).id);
+  const runner = fakeRunner(board, { delayMs: 15 });
+  const scheduler = new CardScheduler({ board, runner, perWorkerBytes: 100, availableBytes: () => 0 });
+  await Promise.all(ids.map((id) => scheduler.enqueue(id)));
+  assert.equal(runner.state.max, 1);
+  assert.deepEqual(board.listCards().map((c) => c.status), ids.map(() => "merged"));
+});
+
+test("attack: pump spam plus duplicate enqueues never double-executes a card", async () => {
+  const board = tempBoard();
+  const ids = [];
+  for (let i = 0; i < 4; i++) ids.push((await board.createCard(card({ title: `C${i}`, scope: [`f${i}.txt`] }))).id);
+  const runner = fakeRunner(board, { delayMs: 20 });
+  const scheduler = new CardScheduler({ board, runner, availableBytes: () => 1 << 30 });
+  for (let i = 0; i < 50; i++) scheduler.pump();
+  await Promise.all(ids.map((id) => scheduler.enqueue(id)));
+  for (let i = 0; i < 50; i++) scheduler.pump();
+  assert.deepEqual([...runner.state.order].sort(), [...ids].sort());
+});
+
+test("attack: a long dep chain auto-starts strictly in order", async () => {
+  const board = tempBoard();
+  const ids = [];
+  let prev = null;
+  for (let i = 0; i < 5; i++) {
+    const c = await board.createCard(card({ title: `C${i}`, scope: [`f${i}.txt`], deps: prev ? [prev] : [] }));
+    ids.push(c.id);
+    prev = c.id;
+  }
+  const runner = fakeRunner(board, { delayMs: 10 });
+  const scheduler = new CardScheduler({ board, runner, availableBytes: () => 1 << 30 });
+  scheduler.pump();
+  for (let i = 0; i < 200 && board.listCards().some((c) => c.status !== "merged"); i++) await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(runner.state.order, ids);
+});
+
+test("attack: same-scope successor auto-starts after its predecessor fails", async () => {
+  const board = tempBoard();
+  const a = await board.createCard(card({ title: "A", scope: ["src/"] }));
+  const b = await board.createCard(card({ title: "B", scope: ["src/x.js"] }));
+  const runner = {
+    async runCard(id) {
+      await board.setStatus(id, "running");
+      if (id === a.id) {
+        await board.setStatus(id, "failed", { failReason: "boom" });
+        return { status: "failed" };
+      }
+      await board.setStatus(id, "review");
+      await board.setStatus(id, "merged");
+      return { status: "merged" };
+    },
+  };
+  const scheduler = new CardScheduler({ board, runner, availableBytes: () => 1 << 30 });
+  scheduler.pump();
+  for (let i = 0; i < 200 && board.getCard(b.id).status !== "merged"; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(board.getCard(a.id).status, "failed");
+  assert.equal(board.getCard(b.id).status, "merged");
+});
+
 test("overlapping scopes are serialized by nextRunnable", async () => {
   const board = tempBoard();
   const a = await board.createCard(card({ title: "A", scope: ["src/"] }));

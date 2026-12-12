@@ -446,6 +446,19 @@ export class WorkerRunner {
           // retry after a crash: the branch already exists, reuse it as-is
           await git(repoDir, ["worktree", "add", worktree, branch]);
         }
+      } else {
+        // Crash leftover: the previous attempt died mid-git-operation.
+        // Clear its stale index.lock and half-finished merge state before
+        // anyone touches the worktree again (this card runs nowhere else
+        // concurrently — the scheduler owns one execution per card id).
+        try {
+          const rawGitDir = await git(worktree, ["rev-parse", "--git-dir"]);
+          const gitDir = path.isAbsolute(rawGitDir) ? rawGitDir : path.resolve(worktree, rawGitDir);
+          fs.rmSync(path.join(gitDir, "index.lock"), { force: true });
+          await git(worktree, ["merge", "--abort"]).catch(() => {});
+        } catch {
+          // best effort: a healthy reused worktree needs neither
+        }
       }
       const contextText = readContextFiles(repoDir, card.scope);
       const { report, stats: workerStats } = await this.runAgentSession({
@@ -507,6 +520,19 @@ export class WorkerRunner {
         return { status: "failed", reason: "scope-violation" };
       }
       if (merge.status === "empty") {
+        // Resume after a crash that landed the merge but not the status:
+        // the branch tip is already contained in main. That is success,
+        // not an empty branch.
+        const alreadyMerged = await git(repoDir, ["merge-base", "--is-ancestor", branch, "main"])
+          .then(() => true)
+          .catch(() => false);
+        if (alreadyMerged) {
+          await this.board.setStatus(id, "review", { report });
+          await this.board.setStatus(id, "merged", { report });
+          const publish = await this.publishResult(card, repoDir, branch);
+          await git(repoDir, ["branch", "-D", branch]).catch(() => {});
+          return { status: "merged", via: "already-merged", publish };
+        }
         await this.board.setStatus(id, "failed", { failReason: "branch has no commits ahead of base", report });
         return { status: "failed", reason: "empty" };
       }

@@ -19,7 +19,15 @@ magic number. Reach the highest parallelism the workload allows.
   256 MiB — a pi worker is ~115 MiB RSS, so this carries headroom).
   Effective capacity = floor(available / perWorkerBytes), at least 1 for
   progress. When memory is tight the scheduler simply waits and re-checks
-  on the next completion / periodic pump tick in main.
+  on the next completion / periodic pump tick in main. A probe reading of
+  0 means "exhausted" (capacity 1, serial progress); only a
+  throwing/garbage probe is treated as unlimited, never as a blocker.
+  Attack-pass additions: enqueue of an unknown card settles `failed` and
+  a vanished dep settles `blocked` (neither can hang a caller); cards
+  stranded in `review` by a kill between the review→merged transitions
+  are requeued by the sweep like `running` ones; the runner clears a
+  crashed worktree's stale `index.lock`/merge state on reuse and treats
+  an already-landed branch as merged instead of failing it "empty".
 - **Explicit override still exists:** `CENACLE_PARALLEL` (or the
   scheduler's `maxParallel` option) sets a fixed cap when an operator
   deliberately wants one. Unset = dynamic.

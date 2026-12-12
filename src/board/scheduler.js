@@ -52,7 +52,9 @@ export class CardScheduler {
     } catch {
       return true;
     }
-    if (!Number.isFinite(available) || available <= 0) return true;
+    if (!Number.isFinite(available)) return true; // garbage probe: never block on it
+    // available <= 0 is a real reading (memory exhausted): capacity 1, the
+    // progress guarantee above keeps one worker moving, serially.
     const capacity = Math.max(1, Math.floor(available / this.perWorkerBytes));
     return this.running.size < capacity;
   }
@@ -91,6 +93,11 @@ export class CardScheduler {
         try {
           card = this.board.getCard(id);
         } catch {
+          const entry = this.pending.get(id);
+          this.pending.delete(id);
+          this.desired.delete(id);
+          if (entry) entry.settle({ status: "failed", reason: "card not found" });
+          settledAny = true;
           continue;
         }
         // Already terminal (auto-started and finished before enqueue was
@@ -106,7 +113,7 @@ export class CardScheduler {
         const byId = new Map(this.board.listCards().map((c) => [c.id, c]));
         const dead = (card.deps || []).some((dep) => {
           const s = byId.get(dep)?.status;
-          return s === "failed" || s === "blocked";
+          return s === undefined || s === "failed" || s === "blocked"; // vanished dep (corrupt board) is dead too
         });
         if (dead) {
           const entry = this.pending.get(id);

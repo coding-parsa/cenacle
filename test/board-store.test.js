@@ -124,6 +124,27 @@ test("sweepRunning blocks a card interrupted too many times (restart-loop guard)
   assert.match(blocked.failReason, /interrupted|restart/i);
 });
 
+test("attack: sweepRunning also requeues a card stranded in review (kill between review and merged)", async () => {
+  const { store } = tempBoard();
+  const a = await store.createCard(card());
+  await store.setStatus(a.id, "running");
+  await store.setStatus(a.id, "review");
+  const swept = await store.sweepRunning("server restarted");
+  assert.deepEqual(swept, [a.id]);
+  assert.equal(store.getCard(a.id).status, "queued");
+  assert.equal(store.getCard(a.id).resumes, 1);
+});
+
+test("attack: sweepRunning is idempotent — a second sweep does not burn resumes", async () => {
+  const { store } = tempBoard();
+  const a = await store.createCard(card());
+  await store.setStatus(a.id, "running");
+  await store.sweepRunning("server restarted");
+  await store.sweepRunning("server restarted");
+  assert.equal(store.getCard(a.id).status, "queued");
+  assert.equal(store.getCard(a.id).resumes, 1);
+});
+
 test("duplicate deps are deduped at creation", async () => {
   const { store } = tempBoard();
   const a = await store.createCard(card());

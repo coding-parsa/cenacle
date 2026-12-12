@@ -112,6 +112,47 @@ test("happy path: worker edits in its worktree, runner commits and merges", asyn
   assert.equal(git(ctx.repo, ["status", "--porcelain"]), "");
 });
 
+// ---- attack pass: crash/resume states ----
+
+test("attack: resume settles merged when the branch already landed on main (kill after merge, before status)", async () => {
+  const ctx = fixture();
+  const card = await ctx.board.createCard({ title: "Change b", goal: "b changed", scope: ["b.txt"], tier: "fast" });
+  const branch = `task/${card.id}`;
+  const base = git(ctx.repo, ["rev-parse", "main"]);
+  // First attempt crashed after the merge landed but before statuses caught up.
+  git(ctx.repo, ["checkout", "-qb", branch]);
+  fs.writeFileSync(path.join(ctx.repo, "b.txt"), "landed-b\n");
+  git(ctx.repo, ["commit", "-qam", "worker change"]);
+  git(ctx.repo, ["checkout", "-q", "main"]);
+  git(ctx.repo, ["merge", "-q", "--no-ff", branch, "-m", `merge ${branch}`]);
+  await ctx.board.updateCard(card.id, { branch, baseSha: base, worktree: path.join(ctx.workRoot, card.id) }); // queued, as sweepRunning leaves it
+  const runner = runnerFor(ctx, { worker: { report: "already done" } }); // redo worker makes no edits
+  const result = await runner.runCard(card.id);
+  assert.equal(result.status, "merged");
+  assert.equal(ctx.board.getCard(card.id).status, "merged");
+  assert.equal(fs.readFileSync(path.join(ctx.repo, "b.txt"), "utf8"), "landed-b\n");
+});
+
+test("attack: resume reuses a crashed worktree with stale index.lock and leftover merge state", async () => {
+  const ctx = fixture();
+  const card = await ctx.board.createCard({ title: "Change a+b", goal: "both", scope: ["a.txt", "b.txt"], tier: "fast" });
+  const branch = `task/${card.id}`;
+  const base = git(ctx.repo, ["rev-parse", "main"]);
+  const worktree = path.join(ctx.workRoot, card.id);
+  fs.mkdirSync(ctx.workRoot, { recursive: true });
+  git(ctx.repo, ["worktree", "add", "-b", branch, worktree, base]);
+  fs.writeFileSync(path.join(worktree, "b.txt"), "crashed-b\n"); // uncommitted worker progress
+  const gitDir = path.resolve(worktree, git(worktree, ["rev-parse", "--git-dir"]));
+  fs.writeFileSync(path.join(gitDir, "index.lock"), ""); // stale lock from the killed process
+  fs.writeFileSync(path.join(gitDir, "MERGE_HEAD"), `${base}\n`); // leftover merge state
+  await ctx.board.updateCard(card.id, { branch, baseSha: base, worktree }); // queued, as sweepRunning leaves it
+  const runner = runnerFor(ctx, { worker: { onPrompt: write("a.txt", "worker-a\n"), report: "resumed" } });
+  const result = await runner.runCard(card.id);
+  assert.equal(result.status, "merged");
+  assert.equal(fs.readFileSync(path.join(ctx.repo, "a.txt"), "utf8"), "worker-a\n");
+  assert.equal(fs.readFileSync(path.join(ctx.repo, "b.txt"), "utf8"), "crashed-b\n");
+});
+
 test("worker that produces no commits fails the card and merges nothing", async () => {
   const ctx = fixture();
   const card = await ctx.board.createCard({ title: "Noop", goal: "do nothing", scope: ["b.txt"] });

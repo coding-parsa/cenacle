@@ -248,15 +248,16 @@ export class BoardStore {
     return structuredClone(card);
   }
 
-  /** Cards left "running" by a dead process go back to "queued" so startup
-   *  resumes them in their existing worktree/branch (commits ahead and dirty
-   *  files survive). Loop guard: the 4th interruption blocks the card, so a
-   *  card that crashes the server cannot restart-loop forever. */
+  /** Cards left "running" — or stranded in "review" by a kill between the
+   *  review and merged transitions — go back to "queued" so startup resumes
+   *  them in their existing worktree/branch (commits ahead and dirty files
+   *  survive). Loop guard: the 4th interruption blocks the card, so a card
+   *  that crashes the server cannot restart-loop forever. */
   async sweepRunning(reason) {
     await this.refresh();
     const swept = [];
     for (const card of this.cards) {
-      if (card.status !== "running") continue;
+      if (card.status !== "running" && card.status !== "review") continue;
       const resumes = (card.resumes || 0) + 1;
       card.resumes = resumes;
       if (resumes > 3) {
