@@ -22,15 +22,16 @@ export function normalizeSpeech(text) {
 const RAW_PHRASES = {
   // «سنک» is what Persian ASR actually emits for "cenacle" (prod, owner
   // report 2026-12-12: "هی سنک می‌شنوه") — first-class phrase, not just fuzzy.
-  start: ["hey cenacle", "hey cynical", "هی سناکل", "هی سیناکل", "هی کناکل", "هی سنک"],
-  end: ["end cenacle", "end cynical", "تمام سناکل", "تمام سیناکل", "تمام کناکل", "سناکل تمام", "کناکل تمام", "پایان سناکل", "پایان کناکل", "تمام سنک", "سنک تمام", "پایان سنک"],
+  start: ["hey cenacle", "hey cynical", "هی سناکل", "هی سیناکل", "هی کناکل", "هی سنک", "هی سنکل"],
+  end: ["end cenacle", "end cynical", "تمام سناکل", "تمام سیناکل", "تمام کناکل", "سناکل تمام", "کناکل تمام", "پایان سناکل", "پایان کناکل", "تمام سنک", "سنک تمام", "پایان سنک", "تمام سنکل", "سنکل تمام", "پایان سنکل"],
   confirm: [
     "ok cenacle", "okay cenacle", "send cenacle", "ok cynical", "okay cynical", "send cynical",
     "تأیید سناکل", "تایید سناکل", "تأیید کناکل", "تایید کناکل",
     "ارسال سناکل", "ارسال کناکل", "باشه سناکل", "باشه کناکل",
     "تأیید سنک", "تایید سنک", "ارسال سنک", "باشه سنک",
+    "تأیید سنکل", "تایید سنکل", "ارسال سنکل", "باشه سنکل",
   ],
-  cancel: ["cancel cenacle", "cancel cynical", "لغو سناکل", "لغو کناکل", "کنسل سناکل", "کنسل کناکل", "لغو سنک", "کنسل سنک"],
+  cancel: ["cancel cenacle", "cancel cynical", "لغو سناکل", "لغو کناکل", "کنسل سناکل", "کنسل کناکل", "لغو سنک", "کنسل سنک", "لغو سنکل", "کنسل سنکل"],
 };
 
 export const COMMAND_PHRASES = Object.fromEntries(
@@ -63,7 +64,7 @@ function editDistance(a, b) {
 // «cynical» is what English ASR emits for "cenacle" (owner prod report):
 // distance 4 from cenacle, so fuzzy alone would never rescue it — it is
 // a first-class bank token, like «سنک» for Persian.
-const CENACLE_TOKENS = ["cenacle", "cynical", "سناکل", "سیناکل", "کناکل", "سنک"];
+const CENACLE_TOKENS = ["cenacle", "cynical", "سناکل", "سیناکل", "کناکل", "سنک", "سنکل"];
 const FUZZY_PREFIXES = {
   start: ["hey", "هی", "ای"],
   end: ["end", "تمام", "پایان"],
@@ -112,13 +113,15 @@ export function detectCommand(text) {
   return best || fuzzyDetect(norm);
 }
 
-/** Split original text around the first occurrence of a command phrase. */
+/** Split original text around the first occurrence of a command phrase.
+ *  At the same index the LONGEST match wins: «هی سنک» is a prefix of
+ *  «هی سنکل», and stripping the short one would leave a stray «ل». */
 export function splitCommand(text, command) {
   const raw = String(text ?? "");
   let best = null;
   for (const re of PHRASE_RES[command] || []) {
     const m = re.exec(raw);
-    if (m && (!best || m.index < best.index)) best = m;
+    if (m && (!best || m.index < best.index || (m.index === best.index && m[0].length > best[0].length))) best = m;
   }
   if (!best) return null;
   return { before: raw.slice(0, best.index), after: raw.slice(best.index + best[0].length) };
@@ -274,7 +277,7 @@ export class VoiceSession {
     onState = () => {},
     lang = "fa",
     confirmMs = 10_000,
-    silenceMs = 6_000,
+    silenceMs = 8_000,
     schedule = (fn, ms) => setTimeout(fn, ms),
     unschedule = (h) => clearTimeout(h),
   } = {}) {
@@ -520,10 +523,16 @@ export class VoiceSession {
         }
         return;
       case "recording":
-        if (!final) { this.#armSilence(); this.#emit(); return; } // commands act on finals here
+        // Commands act on interim results too: waiting for the final made
+        // the end word feel dead (owner prod report). A following final
+        // lands in readback/confirm state and is simply ignored there.
         if (det.command === "end") {
           this.draft = joinSpace(this.draft, split?.before || "");
           this.#finalize();
+        } else if (det.command === "confirm") {
+          this.draft = joinSpace(this.draft, split?.before || "");
+          if (this.draft.trim()) this.#doSend();
+          else this.#finalize();
         } else if (det.command === "start") {
           this.#enterRecording(after);
         } else if (det.command === "cancel") {
@@ -542,15 +551,20 @@ export class VoiceSession {
           this.#enterRecording(after);
         } else if (det?.command === "cancel") {
           this.#cancelFlow();
+        } else if (det?.command === "confirm") {
+          // Said while we were still reading it back: send now, don't
+          // make the user repeat themselves into the confirm window.
+          this.#stopSpeaking();
+          this.#doSend();
         }
         return;
       case "confirm":
-        if (det?.command === "confirm" && final) this.#doSend();
+        if (det?.command === "confirm") this.#doSend();
         else if (det?.command === "cancel") this.#cancelFlow();
         else if (det?.command === "start") {
           this.pendingReply = null;
           this.#enterRecording(after);
-        } else if (det?.command === "end" && final) {
+        } else if (det?.command === "end") {
           this.#clearConfirm();
           this.#setState("readback");
           this.#speak(this.draft, () => {

@@ -107,14 +107,46 @@ test("stripForSpeech also drops an unclosed code fence to end of text", () => {
   assert.equal(stripForSpeech("```only code"), "");
 });
 
-test("interim end phrase does not finalize recording; the final one does", () => {
+test("interim end phrase finalizes recording immediately (smooth loop, owner report)", () => {
   const f = fakeSession();
   f.session.enable("en");
   f.session.hear({ text: "hey cenacle some words", final: true });
   f.session.hear({ text: "end cenacle", final: false });
-  assert.equal(f.session.state, "recording");
-  f.session.hear({ text: "end cenacle", final: true });
   assert.equal(f.session.state, "readback");
+  assert.equal(f.calls.at(-1).text, "some words");
+});
+
+test("«سنکل» is a first-class token (what fa ASR emits now, owner prod report)", () => {
+  assert.equal(detectCommand("هی سنکل").command, "start");
+  assert.equal(detectCommand("تمام سنکل").command, "end");
+  assert.equal(detectCommand("تأیید سنکل").command, "confirm");
+  assert.equal(detectCommand("لغو سنکل").command, "cancel");
+  const f = fakeSession();
+  f.session.enable("fa");
+  f.session.hear({ text: "هی سنکل سلام دنیا", final: true });
+  assert.equal(f.session.state, "recording");
+  assert.equal(f.session.draft, "سلام دنیا");
+  f.session.hear({ text: "تمام سنکل", final: false });
+  assert.equal(f.session.state, "readback");
+  assert.equal(f.calls.at(-1).text, "سلام دنیا");
+});
+
+test("confirm spoken during readback sends immediately (no lost words)", () => {
+  const f = fakeSession();
+  f.session.enable("fa");
+  f.session.hear({ text: "هی سنک متن صوتی", final: true });
+  f.session.hear({ text: "تمام سنک", final: true });
+  assert.equal(f.session.state, "readback");
+  f.session.hear({ text: "تأیید سنک", final: false }); // before TTS finishes
+  assert.deepEqual(f.sent, ["متن صوتی"]);
+});
+
+test("confirm spoken while recording sends the draft directly (skip readback)", () => {
+  const f = fakeSession();
+  f.session.enable("en");
+  f.session.hear({ text: "hey cenacle my draft", final: true });
+  f.session.hear({ text: "ok cenacle", final: true });
+  assert.deepEqual(f.sent, ["my draft"]);
 });
 
 test("splitForSpeech chunks long text into bounded pieces", () => {
