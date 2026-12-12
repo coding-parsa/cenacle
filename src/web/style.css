@@ -269,7 +269,10 @@ button:hover { border-color: var(--accent); }
 }
 .bot-row:hover, .bot-row:focus-visible { border-color: var(--accent); }
 .bot-row.active { border-color: var(--accent); background: #1a2432; }
-.bot-row-general { border-color: #2b3a52; background: linear-gradient(180deg, #182233, #151a21); }
+/* Selection is only the accent treatment: the general card looks like any
+   other bot when a specialist is open, gradient reserved for when the
+   general bot itself is the active one. */
+.bot-row-general.active { background: linear-gradient(180deg, #182233, #151a21); }
 .bot-row-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .bot-avatar {
   flex: 0 0 auto;
