@@ -272,6 +272,42 @@ test("a cancelled session switch keeps the current conversation and transcript",
   assert.deepEqual(textsOf(result.snapshot), ["current hello", "current hi"]);
 });
 
+test("transcript reads return live progress without queueing behind an in-flight exchange", async () => {
+  const root = tempRoot();
+  const behavior = { historyEvents: hist("hello bot", "hi back") };
+  const { service, engineFor } = stubService(root, behavior);
+  const bot = await service.addBot({ name: "alpha", path: path.join(root, "alpha") });
+  await service.transcript(bot.id); // history loaded: fast path from here on
+  await service.listBotSessions(bot.id); // ensure the stub engine exists
+  const engine = engineFor("alpha");
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  engine.prompt = async (text) => {
+    engine.emit({ type: "user_message", text });
+    engine.emit({ type: "text_delta", index: 0, text: "partial…" });
+    await gate;
+    engine.emit({ type: "text_end", index: 0, text: "full reply" });
+    engine.emit({ type: "settled", aborted: false });
+    return { disposition: "started" };
+  };
+  const sending = service.send(bot.id, "new question");
+  try {
+    await new Promise((r) => setTimeout(r, 50)); // let the exchange get in flight
+    const snap = await Promise.race([
+      service.transcript(bot.id),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("transcript blocked behind exchange")), 1000)),
+    ]);
+    const texts = textsOf(snap);
+    assert.ok(texts.includes("new question"), `live user message missing: ${texts}`);
+    assert.ok(texts.some((t) => t.includes("partial")), `live partial missing: ${texts}`);
+  } finally {
+    release();
+    await sending;
+  }
+});
+
 test("adding a bot to a fresh path inits git, commits a HEAD, and keeps identity", async () => {
   const root = tempRoot();
   const { service, engines } = makeService(root);

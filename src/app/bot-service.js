@@ -186,7 +186,14 @@ export class BotService {
   async transcript(idOrName) {
     this.assertNotGeneral(idOrName);
     const bot = this.store.getBot(idOrName);
-    await this.serialized(bot, () => this.loadHistory(bot));
+    const wrapper = this.sessionFor(bot);
+    // Fast path once history is loaded: return the live snapshot immediately
+    // instead of queueing behind an in-flight exchange. Live events keep
+    // applying to this chat, so polls during a reply show the user message
+    // and partial text as they happen rather than after the whole reply.
+    if (!wrapper.loaded) {
+      await this.serialized(bot, () => this.loadHistory(bot));
+    }
     return this.sessionFor(bot).chat.snapshot();
   }
 

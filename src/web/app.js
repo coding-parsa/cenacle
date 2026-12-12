@@ -576,6 +576,24 @@ let currentBotId = null;
 let currentBotSessionFile = null;
 let botSessionSignature = "";
 let botViewGeneration = 0;
+let botsData = { general: null, bots: [] };
+let optimisticBotText = null;
+let botTranscriptSeq = 0;
+let restoredLastBot = false;
+const LAST_BOT_KEY = "pidesk-mini:lastBotId";
+function rememberLastBot(id) {
+  try {
+    if (id) localStorage.setItem(LAST_BOT_KEY, id);
+    else localStorage.removeItem(LAST_BOT_KEY);
+  } catch {}
+}
+function storedLastBotId() {
+  try {
+    return localStorage.getItem(LAST_BOT_KEY);
+  } catch {
+    return null;
+  }
+}
 // Sessions lists show the newest page by default — with hundreds of
 // session files, rendering them all (and re-rendering every poll) is
 // exactly what the user does not want. "show all" opts in, in a
@@ -605,16 +623,48 @@ function setBotView(bot) {
   document.getElementById("bot-view").hidden = !bot;
   document.getElementById("sessions-heading").textContent = bot ? `Sessions — ${bot.name}` : "Sessions";
   if (bot) document.getElementById("bot-view-title").textContent = `${bot.name} — ${bot.path}`;
+  renderBotTabs();
+}
+
+/** Peer tabs between bots: general is one tab among equals, not a home to return to. */
+function renderBotTabs() {
+  const tabs = document.getElementById("bot-tabs");
+  if (!tabs) return;
+  tabs.replaceChildren();
+  const entries = [
+    ...(botsData.general ? [botsData.general] : []),
+    ...(botsData.bots || []),
+  ];
+  for (const bot of entries) {
+    const active = bot.general ? !currentBotId : bot.id === currentBotId;
+    const tab = el("button", `bot-tab${active ? " active" : ""}`, bot.name);
+    tab.type = "button";
+    tab.title = bot.path;
+    tab.addEventListener("click", () => (bot.general ? backToGeneral() : openBot(bot)));
+    tabs.append(tab);
+  }
 }
 
 function paintBotMessages(messages) {
   const logEl = document.getElementById("bot-main-log");
+  const nearBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 60;
+  const prevTop = logEl.scrollTop;
+  const list = messages || [];
+  if (
+    optimisticBotText &&
+    list.some(
+      (m) => m.role === "user" && (m.blocks || []).some((b) => b.kind === "text" && b.text === optimisticBotText),
+    )
+  ) {
+    optimisticBotText = null; // the server's bubble has replaced our optimistic one
+  }
   logEl.replaceChildren();
-  if (!messages || !messages.length) {
+  if (!list.length && !optimisticBotText) {
     logEl.append(el("div", "card-branch", "No messages yet — say hello below."));
+    logEl.scrollTop = logEl.scrollHeight;
     return;
   }
-  for (const message of messages) {
+  for (const message of list) {
     const view = messageView(message);
     const row = el("article", `message ${view.role} bot-msg`);
     for (const block of view.blocks) {
@@ -623,17 +673,24 @@ function paintBotMessages(messages) {
     }
     logEl.append(row);
   }
-  logEl.scrollTop = logEl.scrollHeight;
+  if (optimisticBotText) {
+    const row = el("article", "message user bot-msg");
+    row.append(el("div", "text", optimisticBotText));
+    logEl.append(row);
+  }
+  // Poll paints must not yank a reader who scrolled up to re-read history.
+  logEl.scrollTop = nearBottom ? logEl.scrollHeight : prevTop;
 }
 
 async function loadBotTranscript() {
   const id = currentBotId;
   const generation = botViewGeneration;
+  const seq = ++botTranscriptSeq;
   if (!id) return;
   const response = await fetch(`/api/bots/${encodeURIComponent(id)}`).catch(() => null);
-  if (!response || !response.ok || currentBotId !== id || generation !== botViewGeneration) return;
+  if (!response || !response.ok || currentBotId !== id || generation !== botViewGeneration || seq !== botTranscriptSeq) return;
   const data = await response.json().catch(() => null);
-  if (currentBotId !== id || generation !== botViewGeneration || !data) return;
+  if (currentBotId !== id || generation !== botViewGeneration || seq !== botTranscriptSeq || !data) return;
   paintBotMessages(data.messages || []);
 }
 
@@ -715,13 +772,28 @@ function backToGeneral() {
   currentBotSessionFile = null;
   botSessionSignature = "";
   botSessionsExpanded = false;
+  optimisticBotText = null;
+  rememberLastBot(null);
   setBotView(null);
   log.scrollTop = log.scrollHeight;
   input.focus();
   loadBots(); // refresh the active highlight
   loadSessions(); // restore the director's session list
 }
-document.getElementById("bot-back").addEventListener("click", backToGeneral);
+
+async function openBot(bot) {
+  currentBotId = bot.id;
+  currentBotSessionFile = null; // default: the bot's newest conversation
+  botSessionSignature = "";
+  botSessionsExpanded = false;
+  optimisticBotText = null;
+  rememberLastBot(bot.id);
+  setBotView(bot);
+  await loadBotSessions(true);
+  await loadBotTranscript();
+  await loadBots();
+  document.getElementById("bot-main-input").focus();
+}
 
 document.getElementById("bot-main-form").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -731,7 +803,17 @@ document.getElementById("bot-main-form").addEventListener("submit", async (event
   const message = botInput.value.trim();
   if (!message) return;
   botInput.value = "";
+  // Optimistic bubble: the send itself waits for the full reply server-side,
+  // but the user must see their message (and then live progress) instantly.
+  optimisticBotText = message;
+  const logEl = document.getElementById("bot-main-log");
+  logEl.querySelector(":scope > .card-branch")?.remove(); // drop the empty-state hint
+  const optimisticRow = el("article", "message user bot-msg");
+  optimisticRow.append(el("div", "text", message));
+  logEl.append(optimisticRow);
+  logEl.scrollTop = logEl.scrollHeight;
   sendBtn.disabled = true;
+  sendBtn.textContent = "sending…";
   try {
     await fetch(`/api/bots/${encodeURIComponent(currentBotId)}/send`, {
       method: "POST",
@@ -742,6 +824,7 @@ document.getElementById("bot-main-form").addEventListener("submit", async (event
     await loadBotSessions(true);
   } finally {
     sendBtn.disabled = false;
+    sendBtn.textContent = "send";
     botInput.focus();
   }
 });
@@ -751,6 +834,7 @@ async function loadBots() {
   const response = await fetch("/api/bots").catch(() => null);
   if (!response || !response.ok) return;
   const data = await response.json().catch(() => null);
+  botsData = { general: (data && data.general) || null, bots: (data && data.bots) || [] };
   list.replaceChildren();
   const filterSelect = document.getElementById("board-filter");
   const signature = (data && data.bots ? data.bots.map((b) => b.id).join(",") : "");
@@ -803,20 +887,18 @@ async function loadBots() {
   for (const bot of (data && data.bots) || []) {
     specialists += 1;
     const row = botRow(bot);
-    row.addEventListener("click", async () => {
-      currentBotId = bot.id;
-      currentBotSessionFile = null; // default: the bot's newest conversation
-      botSessionSignature = "";
-      botSessionsExpanded = false;
-      setBotView(bot);
-      await loadBotSessions(true);
-      await loadBotTranscript();
-      await loadBots();
-      document.getElementById("bot-main-input").focus();
-    });
+    row.addEventListener("click", () => openBot(bot));
     list.append(row);
   }
   if (!specialists) list.append(el("li", "card-empty", "no specialist bots yet — ask the director to add one"));
+  renderBotTabs();
+  // Specialists are often the primary workspace: reopen the last one on load.
+  if (!restoredLastBot) {
+    restoredLastBot = true;
+    const wanted = storedLastBotId();
+    const match = wanted && botsData.bots.find((b) => b.id === wanted);
+    if (match && !currentBotId) void openBot(match);
+  }
 }
 
 async function loadSessions() {
@@ -878,11 +960,13 @@ document.getElementById("board-filter").addEventListener("change", loadBoard);
 loadBoard();
 setInterval(() => {
   loadBoard();
-  if (currentBotId) {
-    loadBotTranscript();
-    loadBotSessions();
-  }
+  if (currentBotId) loadBotSessions();
   if (openCardId) refreshCardActivity();
 }, 3000);
+// Bot replies stream into the server-side transcript live; poll it at 1s
+// while a bot is open so progress shows as it happens, not on completion.
+setInterval(() => {
+  if (currentBotId) loadBotTranscript();
+}, 1000);
 
 loadOptions();

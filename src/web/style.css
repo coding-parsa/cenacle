@@ -328,6 +328,11 @@ button:hover { border-color: var(--accent); }
 .bot-view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .bot-view[hidden] { display: none; }
 .bot-view-head { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.bot-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+.bot-tab { border-radius: 999px; padding: 4px 12px; color: var(--dim); }
+.bot-tab:hover { color: var(--text); }
+.bot-tab.active { border-color: var(--accent); color: var(--accent); background: #1a2432; }
+#bot-main-send:disabled { opacity: 0.55; cursor: default; }
 #bot-view-title { color: var(--accent); overflow-wrap: anywhere; }
 .bot-main-log { flex: 1; overflow-y: auto; min-height: 0; padding: 16px 0; display: flex; flex-direction: column; gap: 14px; }
 .bot-main-log .message.user .text { max-width: 92%; }

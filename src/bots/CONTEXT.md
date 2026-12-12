@@ -16,7 +16,10 @@ the lifecycle: allowed roots, git init, identity).
   deduped and time-bounded so a hung pi cannot stall the bot's queue.
 - In the UI a specialist bot takes over the main column (its chat and
   composer replace the director's) and the sidebar Sessions list shows
-  its sessions; the general bot/back button restores the main chat.
+  its sessions; switching is peer-to-peer tabs (general is a tab, not a
+  home), the last opened bot is restored on reload, and transcript
+  reads bypass the send queue once loaded so replies stream in live
+  (optimistic send bubble + 1s poll).
 - The general bot (director of directors) heads every listing but is NOT
   stored: it is the main chat session. `__general` cannot be messaged,
   given cards, or re-added at its path/name — those fail with a pointer
