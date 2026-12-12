@@ -871,11 +871,11 @@ function paintVoiceBar(state, info = {}) {
     voiceCaptionEl.textContent =
       state === "speaking"
         ? currentCaption
-        : state === "idle"
-          ? info.interim
-            ? `${voiceLangNow === "en" ? "Heard: " : "شنیدم: "}${info.interim}`
-            : lastCaptionText
-          : "";
+        : info.interim && (state === "idle" || state === "confirm" || state === "readback")
+          ? `${voiceLangNow === "en" ? "Heard: " : "شنیدم: "}${info.interim}`
+          : state === "idle"
+            ? lastCaptionText
+            : "";
   }
   const draftText = info.draft || info.lastDraft || "";
   if (voiceDraftRow) voiceDraftRow.hidden = !draftText || state === "recording" || state === "readback";
@@ -941,8 +941,9 @@ function primeSpeechSynthesis() {
   const synth = window.speechSynthesis;
   if (!synth) return;
   try {
-    const u = new SpeechSynthesisUtterance(".");
-    u.volume = 0;
+    // A real (short) word at full volume inside the toggle click: the
+    // gesture unlock Android Chrome requires, and an audible "mic on".
+    const u = new SpeechSynthesisUtterance(voiceLangNow === "en" ? "Hi" : "سلام");
     synth.speak(u);
   } catch {}
 }
@@ -990,7 +991,7 @@ function speakAdapter(text, onend) {
     }
     begin();
   };
-  const waitH = setTimeout(onVoices, 800);
+  const waitH = setTimeout(onVoices, 1500);
   if (synth.addEventListener) synth.addEventListener("voiceschanged", onVoices);
   else onVoices();
 }
@@ -1058,13 +1059,22 @@ function ensureRecognition() {
   try {
     rec.start();
   } catch {
-    // Some browsers refuse start() without a user gesture (auto-restore
-    // on page load): say so instead of looking like we are listening.
+    // start() can throw transiently (already-started races on Android,
+    // no gesture on auto-restore). Retry with backoff instead of dying
+    // silently mid-loop; only after repeated failures do we notice out.
     recognition = null;
-    if (voiceEnabled) {
-      setVoiceNotice(
-        voiceLangNow === "en" ? "Tap the voice toggle to start the microphone." : "برای شروع میکروفون، دکمه‌ی صوت را بزن.",
-      );
+    if (voiceEnabled && recognitionWanted) {
+      recognitionErrors += 1;
+      if (recognitionErrors < 12) {
+        clearTimeout(recognitionRestart);
+        recognitionRestart = setTimeout(ensureRecognition, 300);
+      } else {
+        setVoiceNotice(
+          voiceLangNow === "en"
+            ? "Recognition keeps stopping — toggle voice off and on again."
+            : "تشخیص صدا مدام قطع می‌شود — صوت را خاموش و دوباره روشن کن.",
+        );
+      }
     }
   }
 }

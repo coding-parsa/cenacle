@@ -384,7 +384,7 @@ export class VoiceSession {
     send = () => {},
     onState = () => {},
     lang = "fa",
-    confirmMs = 10_000,
+    confirmMs = 20_000,
     silenceMs = 4_000, // a few seconds of silence ends the recording (owner redesign)
     schedule = (fn, ms) => setTimeout(fn, ms),
     unschedule = (h) => clearTimeout(h),
@@ -404,6 +404,7 @@ export class VoiceSession {
     this.lastDraft = "";
     this.pendingReply = null;
     this.speakingText = "";
+    this.confirmReasks = 0;
     this.token = 0;
     this.silenceH = null;
     this.confirmH = null;
@@ -474,6 +475,18 @@ export class VoiceSession {
     this.confirmH = this.schedule(() => {
       this.confirmH = null;
       if (this.state !== "confirm") return;
+      if (this.confirmReasks < 1) {
+        // First timeout: ask again (re-read) instead of giving up — the
+        // answer window felt too short in prod use (owner report).
+        this.confirmReasks += 1;
+        this.#setState("readback");
+        this.#speak(`${TEXTS[this.lang].question} ${this.draft}`, () => {
+          if (this.state !== "readback") return;
+          this.#setState("confirm");
+          this.#armConfirm();
+        });
+        return;
+      }
       this.lastDraft = this.draft;
       this.draft = "";
       this.interim = "";
@@ -515,6 +528,7 @@ export class VoiceSession {
     }
     this.draft = text;
     this.lastDraft = text;
+    this.confirmReasks = 0;
     this.#setState("readback");
     this.#speak(`${TEXTS[this.lang].question} ${text}`, () => {
       if (this.state !== "readback") return;

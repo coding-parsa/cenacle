@@ -29,6 +29,7 @@ test("voice wiring: session, recognition adapter, TTS adapter, persistence, flag
   assert.match(app, /Recognition keeps stopping/); // retry exhaustion is loud, not silent
   assert.match(app, /ChunkSpeaker/); // watchdog-guarded chunked TTS (dropped utterances can't hang the loop)
   assert.match(app, /primeSpeechSynthesis/); // gesture-unlock prime for Android TTS
+  assert.match(app, /setTimeout\(ensureRecognition, 300\)/); // recognition start() failure retries instead of dying silently
   assert.match(app, /voiceschanged/); // wait for async voice loading before speaking
   assert.match(app, /stripForSpeech/);
   assert.match(app, /speakNow|stopSpeakingNow/);

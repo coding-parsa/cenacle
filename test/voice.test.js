@@ -287,14 +287,20 @@ test("cancel in confirm discards and speaks cancelled, nothing sent", () => {
   assert.equal(f.session.state, "recording");
 });
 
-test("confirm timeout keeps the draft for manual send", () => {
+test("confirm timeout re-asks once (readback again), second timeout keeps draft for manual send", () => {
   const f = fakeSession();
   f.session.enable("fa");
   f.session.hear({ text: "سلام", final: true });
   f.session.hear({ text: "تمام سناکل", final: true });
   f.endLastSpeech();
   assert.equal(f.session.state, "confirm");
-  f.fireTimers();
+  f.fireTimers(); // first timeout: ask again instead of giving up (owner: answer window felt too short)
+  assert.equal(f.session.state, "readback");
+  assert.equal(f.calls.at(-1).text, "درست شنیدم؟ سلام");
+  assert.deepEqual(f.sent, []);
+  f.endLastSpeech();
+  assert.equal(f.session.state, "confirm");
+  f.fireTimers(); // second timeout: give up, keep draft
   assert.equal(f.calls.at(-1).text, "ارسال نشد.");
   f.endLastSpeech();
   assert.equal(f.session.state, "recording"); // back to listening right away
@@ -360,7 +366,9 @@ test("a bot reply arriving mid-recording is queued and spoken when speech frees 
   assert.ok(!f.calls.some((c) => c.text === "the answer"));
   f.session.hear({ text: "end cenacle", final: true }); // readback of draft
   f.endLastSpeech(); // -> confirm
-  f.fireTimers(); // timeout -> notSent speech
+  f.fireTimers(); // first timeout -> re-ask readback
+  f.endLastSpeech(); // -> confirm again
+  f.fireTimers(); // second timeout -> notSent speech
   f.endLastSpeech(); // ack done -> pending reply speaks next
   assert.ok(f.calls.some((c) => c.text === "the answer"));
   f.endLastSpeech(); // reply done -> listening again
