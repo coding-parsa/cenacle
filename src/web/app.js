@@ -802,10 +802,17 @@ const voiceDraftEl = document.getElementById("voice-draft");
 const voicePrevBtn = document.getElementById("voice-prev");
 const voiceRepeatBtn = document.getElementById("voice-repeat");
 const voiceNextBtn = document.getElementById("voice-next");
+const voiceCaptionEl = document.getElementById("voice-caption");
+const voiceMuteBtn = document.getElementById("voice-mute");
+const voiceEndBtn = document.getElementById("voice-end");
 const VOICE_KEY = "cenacle:voice";
 let voiceEnabled = false;
 let voiceLangNow = "fa";
 let voiceNotice = "";
+let voiceMuted = false;
+let currentCaption = "";
+let lastCaptionText = "";
+let lastVoiceInfo = {};
 let prevWorking = false;
 let mainSpokenPrimed = false;
 let prevSessionFile = null;
@@ -839,11 +846,28 @@ function activeNav() {
 }
 function paintVoiceBar(state, info = {}) {
   if (!voiceBar) return;
-  voiceBar.dataset.state = state;
-  if (voiceStateEl) voiceStateEl.textContent = voiceNotice || VOICE_STATE_TEXT[voiceLangNow][state] || state;
+  lastVoiceInfo = info;
+  voiceBar.dataset.state = voiceMuted && state !== "off" ? "muted" : state;
+  const mutedText = voiceLangNow === "en" ? "Microphone muted" : "میکروفون بی‌صدا است";
+  if (voiceStateEl) {
+    voiceStateEl.textContent =
+      voiceNotice || (voiceMuted && state !== "off" ? mutedText : VOICE_STATE_TEXT[voiceLangNow][state]) || state;
+  }
   if (voiceLiveEl) {
-    const live = info.interim ? (info.draft ? `${info.draft} ${info.interim}` : info.interim) : info.draft || "";
+    const live =
+      state === "recording"
+        ? info.interim
+          ? info.draft
+            ? `${info.draft} ${info.interim}`
+            : info.interim
+          : info.draft || ""
+        : state === "confirm" || state === "readback"
+          ? info.draft || ""
+          : "";
     voiceLiveEl.textContent = live || "";
+  }
+  if (voiceCaptionEl) {
+    voiceCaptionEl.textContent = state === "speaking" ? currentCaption : state === "idle" ? lastCaptionText : "";
   }
   const draftText = info.draft || info.lastDraft || "";
   if (voiceDraftRow) voiceDraftRow.hidden = !draftText || state === "recording" || state === "readback";
@@ -872,12 +896,25 @@ function speakAdapter(text, onend) {
     return;
   }
   const token = ++ttsToken;
+  currentCaption = text;
+  lastCaptionText = text;
+  paintVoiceBar(voiceSession.state, lastVoiceInfo);
   const chunks = splitForSpeech(text);
   let i = 0;
+  let speechFinished = false;
+  const finish = () => {
+    if (speechFinished) return;
+    speechFinished = true;
+    if (token === ttsToken) {
+      currentCaption = "";
+      paintVoiceBar(voiceSession.state, lastVoiceInfo);
+    }
+    onend?.();
+  };
   const nextChunk = () => {
     if (token !== ttsToken) return;
     if (i >= chunks.length) {
-      onend?.();
+      finish();
       return;
     }
     const u = new SpeechSynthesisUtterance(chunks[i++]);
@@ -906,6 +943,7 @@ function speakAdapter(text, onend) {
 }
 function stopSpeakAdapter() {
   ttsToken += 1;
+  currentCaption = "";
   try {
     window.speechSynthesis?.cancel();
   } catch {}
@@ -924,6 +962,7 @@ function ensureRecognition() {
   rec.interimResults = true;
   rec.lang = voiceLangTag();
   rec.onresult = (event) => {
+    if (voiceMuted) return;
     recognitionErrors = 0;
     let interim = "";
     const finals = [];
@@ -1051,6 +1090,8 @@ function postVoiceMode() {
 function applyVoice(on) {
   voiceEnabled = on;
   voiceNotice = "";
+  voiceMuted = false;
+  voiceMuteBtn?.setAttribute("aria-pressed", "false");
   voiceToggleBtn?.setAttribute("aria-pressed", String(on));
   if (voiceBar) voiceBar.hidden = !on;
   if (voiceLangSelect) voiceLangSelect.value = voiceLangNow;
@@ -1097,6 +1138,24 @@ voiceNextBtn?.addEventListener("click", () => {
 document.getElementById("voice-stop")?.addEventListener("click", () => voiceSession.stopSpeakingNow());
 document.getElementById("voice-send-draft")?.addEventListener("click", () => voiceSession.sendFromDraft());
 document.getElementById("voice-discard-draft")?.addEventListener("click", () => voiceSession.discardDraft());
+voiceEndBtn?.addEventListener("click", () => applyVoice(false));
+voiceMuteBtn?.addEventListener("click", () => {
+  voiceMuted = !voiceMuted;
+  voiceMuteBtn.setAttribute("aria-pressed", String(voiceMuted));
+  if (!voiceEnabled) return;
+  if (voiceMuted) stopRecognitionLoop();
+  else startRecognitionLoop();
+  paintVoiceBar(voiceSession.state, lastVoiceInfo);
+});
+// Escape leaves voice mode — unless a dialog above us claims the key
+// first (the queue-choice popup handles its own Escape in the bubble).
+document.addEventListener(
+  "keydown",
+  (event) => {
+    if (event.key === "Escape" && voiceEnabled && queueChoice.hidden) applyVoice(false);
+  },
+  true,
+);
 
 // Restore a previous voice preference (permission may need a fresh toggle
 // click in some browsers — the bar's error notice says so).
