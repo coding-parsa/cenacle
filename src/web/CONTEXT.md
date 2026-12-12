@@ -15,6 +15,9 @@ settings panel. Plain ES modules, no build step.
   opening anything; "view work" opens the recorded agent sessions
   (GET /api/board/cards/:id/activity) in a dialog that live-refreshes
   while open and closes itself if the board resets under it.
+- Bots render as compact cards (avatar initial, one-line path, identity
+  clamped to two lines; full text stays in tooltips/headers). The general
+  bot heads the list with a "main chat" chip.
 - Board: only active cards (queued/running/review) are always visible;
   finished cards collapse into a "history" toggle (counts of failed/
   blocked stay in its label). Each card also shows, small, the exact

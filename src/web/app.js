@@ -626,18 +626,37 @@ async function loadBots() {
     filterSelect.value = [...filterSelect.options].some((o) => o.value === previous) ? previous : "";
     filterSelect.dataset.signature = signature;
   }
+  // Bots render as compact cards: avatar initial, name, one-line path and a
+  // two-line-clamped identity — the full text lives in the title tooltip and
+  // the bot chat header, not in a wall of text in the sidebar.
+  const botRow = (bot, { general = false } = {}) => {
+    const active = general ? !currentBotId : bot.id === currentBotId;
+    const row = el("li", `bot-row${general ? " bot-row-general" : ""}${active ? " active" : ""}`);
+    row.title = bot.path;
+    row.tabIndex = 0;
+    row.setAttribute("role", "button");
+    const top = el("div", "bot-row-top");
+    top.append(
+      el("span", "bot-avatar", (bot.name || "?").slice(0, 1).toUpperCase()),
+      el("span", "bot-name", bot.name),
+    );
+    if (general) top.append(el("span", "chip chip-general", "main chat"));
+    else if (active) top.append(el("span", "bot-live", "●"));
+    row.append(top, el("div", "bot-path", bot.path));
+    if (bot.identity) row.append(el("div", "bot-identity", bot.identity));
+    row.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        row.click();
+      }
+    });
+    return row;
+  };
   // The general bot heads the list: it is the main chat itself (director of
   // directors), so clicking it just returns there — no bot-chat panel.
   const general = data && data.general;
   if (general) {
-    const row = el("li", `session-row general-bot${currentBotId ? "" : " active"}`);
-    row.title = general.path;
-    row.append(
-      el("span", "card-title", general.name),
-      el("span", null, ` — ${general.path}`),
-      el("span", "chip chip-general", "main chat"),
-    );
-    if (general.identity) row.append(el("div", "card-scope", general.identity));
+    const row = botRow(general, { general: true });
     row.addEventListener("click", () => {
       currentBotId = null;
       document.getElementById("bot-chat").hidden = true;
@@ -650,10 +669,7 @@ async function loadBots() {
   let specialists = 0;
   for (const bot of (data && data.bots) || []) {
     specialists += 1;
-    const row = el("li", `session-row${bot.id === currentBotId ? " active" : ""}`);
-    row.title = bot.path;
-    row.append(el("span", "card-title", bot.name), el("span", null, ` — ${bot.path}`));
-    if (bot.identity) row.append(el("div", "card-scope", bot.identity));
+    const row = botRow(bot);
     row.addEventListener("click", async () => {
       currentBotId = bot.id;
       document.getElementById("bot-chat").hidden = false;
