@@ -3,16 +3,48 @@ import assert from "node:assert/strict";
 import {
   ChunkSpeaker,
   MessageNavigator,
+  SentenceStreamer,
+  VoiceChatSession,
   VoiceSession,
   collectSpeakable,
   detectAnswer,
   detectCommand,
+  downsampleFloat,
+  floatPcmToWav,
   normalizeSpeech,
   splitCommand,
   splitForSpeech,
   stripCommands,
   stripForSpeech,
 } from "../src/web/voice.js";
+
+test("downsampleFloat: identity at same rate, box-average down, empty-safe", () => {
+  const same = new Float32Array([0.1, -0.2, 0.3]);
+  assert.equal(downsampleFloat(same, 16000), same); // untouched at 16k
+  const down = downsampleFloat(new Float32Array([1, 1, 1, 0.5, 0.5, 0.5, -1, -1, -1]), 48000, 16000);
+  assert.deepEqual([...down], [1, 0.5, -1]);
+  assert.equal(downsampleFloat(new Float32Array(48000), 48000, 16000).length, 16000);
+  assert.equal(downsampleFloat(new Float32Array(0), 48000, 16000).length, 0);
+});
+
+test("floatPcmToWav writes a valid 16-bit PCM WAV (header, clamping, rate)", () => {
+  const wav = floatPcmToWav(new Float32Array([0, 0.5, -0.5, 2, -2]), 16000);
+  const dv = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
+  const str = (o, n) => [...wav.slice(o, o + n)].map((c) => String.fromCharCode(c)).join("");
+  assert.equal(str(0, 4), "RIFF");
+  assert.equal(str(8, 4), "WAVE");
+  assert.equal(dv.getUint32(4, true), 36 + 10);
+  assert.equal(dv.getUint16(20, true), 1); // PCM
+  assert.equal(dv.getUint16(22, true), 1); // mono
+  assert.equal(dv.getUint32(24, true), 16000);
+  assert.equal(dv.getUint32(28, true), 32000);
+  assert.equal(dv.getInt16(44, true), 0);
+  assert.equal(dv.getInt16(46, true), Math.round(0.5 * 0x7fff));
+  assert.equal(dv.getInt16(48, true), Math.round(-0.5 * 0x8000));
+  assert.equal(dv.getInt16(50, true), 0x7fff); // clamped
+  assert.equal(dv.getInt16(52, true), -0x8000); // clamped
+  assert.equal(floatPcmToWav(new Float32Array(0), 16000).length, 44); // silence-only still valid
+});
 
 test("normalizeSpeech unifies Arabic/Persian spellings and punctuation", () => {
   assert.equal(normalizeSpeech("هی سناکل!"), "هی سناکل");
@@ -247,6 +279,54 @@ test("full walk (new loop): enable records → silence ends → readback asks �
   assert.equal(f.session.state, "recording"); // straight back to listening, no wake word
 });
 
+test("بله as interim sends; its trailing final must not re-enter as new dictation (owner report: loop breaks at confirm)", () => {
+  const f = fakeSession();
+  f.session.enable("fa");
+  f.session.hear({ text: "سلام تست", final: true });
+  f.session.hear({ text: "تمام سنک", final: true });
+  f.endLastSpeech();
+  assert.equal(f.session.state, "confirm");
+  f.session.hear({ text: "بله", final: false }); // interim confirmation -> sends now
+  assert.deepEqual(f.sent, ["سلام تست"]);
+  assert.equal(f.session.state, "speaking"); // «ارسال شد.»
+  f.session.hear({ text: "بله", final: true }); // trailing final of the SAME utterance
+  assert.equal(f.session.state, "speaking"); // not a barge-in
+  f.endLastSpeech();
+  assert.equal(f.session.state, "recording");
+  assert.equal(f.session.draft, ""); // and not sitting in the next draft either
+});
+
+test("بله during readback sends on interim; trailing final is not new dictation", () => {
+  const f = fakeSession();
+  f.session.enable("fa");
+  f.session.hear({ text: "سلام تست", final: true });
+  f.session.hear({ text: "تمام سنک", final: true });
+  assert.equal(f.session.state, "readback");
+  f.session.hear({ text: "بله", final: false });
+  assert.deepEqual(f.sent, ["سلام تست"]);
+  f.session.hear({ text: "بله", final: true });
+  assert.equal(f.session.state, "speaking");
+  f.endLastSpeech();
+  assert.equal(f.session.state, "recording");
+  assert.equal(f.session.draft, "");
+});
+
+test("نه as interim in confirm re-records; trailing final نه is not dictated", () => {
+  const f = fakeSession();
+  f.session.enable("fa");
+  f.session.hear({ text: "متن اشتباه", final: true });
+  f.session.hear({ text: "تمام سنک", final: true });
+  f.endLastSpeech();
+  assert.equal(f.session.state, "confirm");
+  f.session.hear({ text: "نه", final: false });
+  assert.equal(f.calls.at(-1).text, "از اول بگو.");
+  f.session.hear({ text: "نه", final: true });
+  assert.equal(f.session.state, "speaking");
+  f.endLastSpeech();
+  assert.equal(f.session.state, "recording");
+  assert.equal(f.session.draft, "");
+});
+
 test("«نه» after readback discards and re-records from the prompt", () => {
   const f = fakeSession();
   f.session.enable("fa");
@@ -309,6 +389,25 @@ test("confirm timeout re-asks once (readback again), second timeout keeps draft 
   assert.deepEqual(f.sent, ["سلام"]);
 });
 
+test("interim then its final does not duplicate the draft at silence-end (owner report: «سلام تست سلام تست»)", () => {
+  const f = fakeSession();
+  f.session.enable("fa");
+  f.session.hear({ text: "سلام تست", final: false }); // interim preview
+  f.session.hear({ text: "سلام تست", final: true }); // same words, final
+  f.fireTimers(); // silence ends the recording
+  assert.equal(f.session.state, "readback");
+  assert.equal(f.calls.at(-1).text, "درست شنیدم؟ سلام تست");
+});
+
+test("interim with no final still flushes into the draft at silence-end", () => {
+  const f = fakeSession();
+  f.session.enable("fa");
+  f.session.hear({ text: "سلام تست", final: false });
+  f.fireTimers();
+  assert.equal(f.session.state, "readback");
+  assert.equal(f.calls.at(-1).text, "درست شنیدم؟ سلام تست");
+});
+
 test("silence ends recording like the end phrase", () => {
   const f = fakeSession();
   f.session.enable("fa");
@@ -340,6 +439,71 @@ test("barge-in: speaking over readback starts fresh; echo of the readback is ign
   assert.ok(f.calls.some((c) => c.stopped), "TTS must be stopped");
   assert.equal(f.session.state, "recording");
   assert.equal(f.session.draft, "صبر کن پیام جدید");
+});
+
+test("garbled mic echo of the readback is ignored, not re-dictated (owner report: echo loop grows the draft)", () => {
+  const f = fakeSession();
+  f.session.enable("fa");
+  f.session.hear({ text: "سلام چطوری خوبی صداتو میشنوی", final: true });
+  f.session.hear({ text: "تمام سنک", final: true });
+  assert.equal(f.session.state, "readback");
+  f.session.hear({ text: "سلام چطوری خوبی صدامو میشنوی", final: true }); // speakers->mic garble
+  assert.equal(f.session.state, "readback");
+  assert.equal(f.session.draft, "سلام چطوری خوبی صداتو میشنوی");
+});
+
+test("pure «بله» still confirms during readback even when the draft itself contains بله", () => {
+  const f = fakeSession();
+  f.session.enable("fa");
+  f.session.hear({ text: "بله خریدم", final: true });
+  f.session.hear({ text: "تمام سنک", final: true });
+  assert.equal(f.session.state, "readback");
+  f.session.hear({ text: "بله", final: false });
+  assert.deepEqual(f.sent, ["بله خریدم"]);
+});
+
+test("echo landing in confirm is ignored; a real بله afterwards still sends", () => {
+  const f = fakeSession();
+  f.session.enable("fa");
+  f.session.hear({ text: "سلام چطوری", final: true });
+  f.session.hear({ text: "تمام سنک", final: true });
+  f.endLastSpeech();
+  assert.equal(f.session.state, "confirm");
+  f.session.hear({ text: "درست شنیدم سلام چطوری", final: true }); // readback echo
+  assert.equal(f.session.state, "confirm");
+  assert.deepEqual(f.sent, []);
+  f.session.hear({ text: "بله", final: true });
+  assert.deepEqual(f.sent, ["سلام چطوری"]);
+});
+
+test("readback echo landing in the next recording is dropped, not dictated (echo loop)", () => {
+  const f = fakeSession();
+  f.session.enable("fa");
+  f.session.hear({ text: "سلام چطوری خوبی", final: true });
+  f.session.hear({ text: "تمام سنک", final: true });
+  f.endLastSpeech();
+  f.session.hear({ text: "بله", final: false });
+  assert.deepEqual(f.sent, ["سلام چطوری خوبی"]);
+  f.endLastSpeech(); // «ارسال شد.» done -> recording
+  assert.equal(f.session.state, "recording");
+  f.session.hear({ text: "درست شنیدم سلام چطوری خوبی", final: true }); // late TTS echo
+  assert.equal(f.session.draft, "");
+  f.session.hear({ text: "یه پیام واقعی جدید", final: true }); // real dictation unaffected
+  assert.equal(f.session.draft, "یه پیام واقعی جدید");
+});
+
+test("the same words dictated long after the readback are kept (echo window expires)", () => {
+  const f = fakeSession();
+  f.session.enable("fa");
+  f.session.hear({ text: "سلام چطوری خوبی", final: true });
+  f.session.hear({ text: "تمام سنک", final: true });
+  f.endLastSpeech();
+  f.session.hear({ text: "بله", final: false });
+  f.endLastSpeech();
+  assert.equal(f.session.state, "recording");
+  f.session.lastSpokenAt = Date.now() - 20000; // readback was long ago
+  f.session.hear({ text: "سلام چطوری خوبی", final: true });
+  assert.equal(f.session.draft, "سلام چطوری خوبی");
 });
 
 test("barge-in while the bot reply is speaking: fresh speech wins, echo is ignored", () => {
@@ -446,6 +610,28 @@ test("ChunkSpeaker watchdog advances when the platform drops the utterance silen
   assert.equal(done, 1);
 });
 
+test("ChunkSpeaker singleChunkMaxChars speaks the whole text as one chunk (no per-sentence relay latency gaps)", () => {
+  const spoken = [];
+  const ends = [];
+  const timers = new Map();
+  let seq = 0;
+  const speaker = new ChunkSpeaker({
+    createUtterance: (chunk) => ({ text: chunk }),
+    speakUtterance: (u, cbs) => { spoken.push(u.text); ends.push(cbs); },
+    cancelAll: () => {},
+    setTimer: (fn) => { const id = ++seq; timers.set(id, fn); return id; },
+    clearTimer: (id) => timers.delete(id),
+    msPerChar: 100,
+    minChunkMs: 1000,
+    singleChunkMaxChars: 1500,
+  });
+  let done = 0;
+  speaker.speak("درست شنیدم؟ سلام تست. ادامه متن اینجاست.", () => { done += 1; });
+  assert.deepEqual(spoken, ["درست شنیدم؟ سلام تست. ادامه متن اینجاست."]);
+  ends[0].onend();
+  assert.equal(done, 1);
+});
+
 test("ChunkSpeaker cancel suppresses the pending onend forever", () => {
   const f = fakeSpeaker();
   let done = 0;
@@ -474,6 +660,158 @@ test("ChunkSpeaker: a throwing speakUtterance advances instead of hanging", () =
   speaker.speak("One. Two.", () => { done += 1; });
   assert.equal(done, 1); // both chunks refused, still completes synchronously
   assert.equal(calls, 2);
+});
+
+// ---- SentenceStreamer + VoiceChatSession: realtime chat mode ----
+
+test("SentenceStreamer emits only completed sentences from growing snapshot text", () => {
+  const s = new SentenceStreamer();
+  assert.deepEqual(s.push("m1", "Hello the"), []);
+  assert.deepEqual(s.push("m1", "Hello there. How"), ["Hello there."]);
+  assert.deepEqual(s.push("m1", "Hello there. How are you?"), ["How are you?"]);
+  assert.deepEqual(s.flush(), []);
+});
+
+test("SentenceStreamer flush emits the tail; a new key or shrinking text resets", () => {
+  const s = new SentenceStreamer();
+  assert.deepEqual(s.push("m1", "First one. And a tail without end"), ["First one."]);
+  assert.deepEqual(s.flush(), ["And a tail without end"]);
+  assert.deepEqual(s.push("m2", "Fresh message here."), ["Fresh message here."]);
+  assert.deepEqual(s.push("m2", "Short"), []); // new snapshot shorter than emitted -> restart, no boundary yet
+  assert.deepEqual(s.flush(), ["Short"]);
+});
+
+function fakeChat({ busy = false } = {}) {
+  const speakCalls = [];
+  const speakEnds = [];
+  const sent = [];
+  const stops = [];
+  const states = [];
+  const session = new VoiceChatSession({
+    speak: (text, onend) => { speakCalls.push(text); speakEnds.push(onend); },
+    stopSpeak: () => stops.push(true),
+    send: (text, opts) => sent.push([text, opts]),
+    onState: (s, info) => states.push({ s, ...info }),
+    isBusy: () => busy,
+  });
+  return { session, speakCalls, speakEnds, sent, stops, states, endSpeech: () => speakEnds.at(-1)?.() };
+}
+
+test("chat: final while listening sends immediately (no confirm), steer only when busy", () => {
+  const f = fakeChat();
+  f.session.enable();
+  assert.equal(f.session.state, "listening");
+  f.session.hearFinal("hello can you hear me");
+  assert.deepEqual(f.sent, [["hello can you hear me", { steer: false }]]);
+  assert.equal(f.session.state, "thinking");
+  const g = fakeChat({ busy: true });
+  g.session.enable();
+  g.session.hearFinal("stop that");
+  assert.deepEqual(g.sent, [["stop that", { steer: true }]]);
+});
+
+test("chat: final while thinking steers and stays thinking", () => {
+  const f = fakeChat();
+  f.session.enable();
+  f.session.hearFinal("first question");
+  f.session.hearFinal("wait, also check the logs");
+  assert.deepEqual(f.sent, [
+    ["first question", { steer: false }],
+    ["wait, also check the logs", { steer: true }],
+  ]);
+  assert.equal(f.session.state, "thinking");
+});
+
+test("chat: sentences speak in order; replyDone returns to listening", () => {
+  const f = fakeChat();
+  f.session.enable();
+  f.session.hearFinal("hi");
+  f.session.speakReply("Hello there.");
+  assert.equal(f.session.state, "speaking");
+  f.session.speakReply("How can I help?");
+  f.endSpeech();
+  assert.deepEqual(f.speakCalls, ["Hello there.", "How can I help?"]);
+  f.session.replyDone();
+  f.endSpeech();
+  assert.equal(f.session.state, "listening");
+});
+
+test("chat: real speech during speaking barges in (TTS stopped), echo partial/final ignored", () => {
+  const f = fakeChat();
+  f.session.enable();
+  f.session.hearFinal("tell me a story");
+  f.session.speakReply("Once upon a time there was a brave knight.");
+  assert.equal(f.session.state, "speaking");
+  f.session.hearPartial("Once upon a time there was a brave knight"); // echo
+  assert.equal(f.session.state, "speaking");
+  f.session.hearFinal("Once upon a time there was a brave knight."); // echo final
+  assert.equal(f.session.state, "speaking");
+  assert.deepEqual(f.sent, [["tell me a story", { steer: false }]]);
+  f.session.hearPartial("wait wait stop"); // the user actually interrupting
+  assert.equal(f.session.state, "listening");
+  assert.ok(f.stops.length >= 1, "TTS must be stopped on barge-in");
+  f.session.hearFinal("wait wait stop, do not delete that file");
+  assert.deepEqual(f.sent.at(-1), ["wait wait stop, do not delete that file", { steer: true }]);
+  assert.equal(f.session.state, "thinking");
+});
+
+test("chat: replyDone with no sentences spoken does not stick in thinking", () => {
+  const f = fakeChat();
+  f.session.enable();
+  f.session.hearFinal("do a silent task");
+  assert.equal(f.session.state, "thinking");
+  f.session.replyDone(); // bot finished with nothing speakable
+  assert.equal(f.session.state, "listening");
+});
+
+test("chat: one-char partial flicker does not barge in; real words do", () => {
+  const f = fakeChat();
+  f.session.enable();
+  f.session.hearFinal("tell me something");
+  f.session.speakReply("A fairly long sentence is being spoken right now.");
+  assert.equal(f.session.state, "speaking");
+  f.session.hearPartial("w");
+  assert.equal(f.session.state, "speaking");
+  f.session.hearPartial("wait stop that");
+  assert.equal(f.session.state, "listening");
+});
+
+test("chat: garbled English echo of the spoken sentence does not barge in", () => {
+  const f = fakeChat();
+  f.session.enable();
+  f.session.hearFinal("say something");
+  f.session.speakReply("Hello, can you hear me clearly?");
+  f.session.hearPartial("THE LOW CAN YOU HEAR ME"); // sherpa garble of the TTS echo
+  assert.equal(f.session.state, "speaking");
+  f.session.hearFinal("THE LOW CAN YOU HEAR ME");
+  assert.equal(f.session.state, "speaking");
+  assert.deepEqual(f.sent, [["say something", { steer: false }]]);
+});
+
+test("chat: echo of the PREVIOUS sentence landing during the next is ignored", () => {
+  const f = fakeChat();
+  f.session.enable();
+  f.session.hearFinal("two sentences please");
+  f.session.speakReply("First sentence here.");
+  f.session.speakReply("Second sentence follows.");
+  f.endSpeech(); // first done, second now speaking
+  assert.equal(f.session.state, "speaking");
+  f.session.hearFinal("First sentence here."); // late echo of sentence 1
+  assert.equal(f.session.state, "speaking");
+  assert.deepEqual(f.sent, [["two sentences please", { steer: false }]]);
+});
+
+test("chat: disable stops speech/queue and ignores hearing", () => {
+  const f = fakeChat();
+  f.session.enable();
+  f.session.hearFinal("hi");
+  f.session.speakReply("Hello there.");
+  f.session.disable();
+  assert.equal(f.session.state, "idle");
+  f.session.hearFinal("hello?");
+  f.session.speakReply("still there?");
+  assert.equal(f.sent.length, 1);
+  assert.equal(f.speakCalls.length, 1);
 });
 
 test("disable from any state stops timers and speech and ignores hearing", () => {

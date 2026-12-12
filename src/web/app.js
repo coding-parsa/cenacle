@@ -2,7 +2,18 @@
 // snapshot after every change. Nothing here decides what a message means.
 
 import { boardView, comboView, messageView, moveIndex, partitionCards, thinkingOptions, viewModel } from "./render.js";
-import { ChunkSpeaker, MessageNavigator, VoiceSession, collectSpeakable, stripForSpeech } from "./voice.js";
+import {
+  ChunkSpeaker,
+  MessageNavigator,
+  SentenceStreamer,
+  VoiceChatSession,
+  VoiceSession,
+  collectSpeakable,
+  downsampleFloat,
+  floatPcmToWav,
+  splitForSpeech,
+  stripForSpeech,
+} from "./voice.js";
 
 const log = document.getElementById("log");
 const input = document.getElementById("input");
@@ -170,13 +181,17 @@ function paint(view) {
   // Voice: a finished turn's reply is read aloud exactly once. The first
   // paint with voice on only primes (marks history as already spoken) —
   // auto-restored voice must never read the whole transcript aloud.
-  if (voiceEnabled && !mainSpokenPrimed) {
+  if (voiceEnabled && voiceKind !== "chat" && !mainSpokenPrimed) {
     collectSpeakable(view.messages, spokenKeysMain);
     mainSpokenPrimed = true;
   }
+  if (voiceEnabled && voiceKind === "chat") feedChatStreamer(view);
   const settledNow = prevWorking && !isWorking;
   prevWorking = isWorking;
-  if (settledNow) maybeSpeakMain(view);
+  if (settledNow) {
+    if (voiceKind === "chat") settleChatStreamer();
+    else maybeSpeakMain(view);
+  }
 }
 
 log.addEventListener("scroll", () => {
@@ -202,7 +217,11 @@ const onState = (event) => {
     spokenKeysMain.clear();
     navMain = new MessageNavigator();
     mainSpokenPrimed = false;
-    if (voiceEnabled) primeMainSpoken(); // never read a switched session's history aloud
+    chatPrimedMain = false;
+    if (voiceEnabled) {
+      if (voiceKind === "chat") primeChatStreamer();
+      else primeMainSpoken(); // never read a switched session's history aloud
+    }
   }
 };
 
@@ -805,9 +824,12 @@ const voiceNextBtn = document.getElementById("voice-next");
 const voiceCaptionEl = document.getElementById("voice-caption");
 const voiceMuteBtn = document.getElementById("voice-mute");
 const voiceEndBtn = document.getElementById("voice-end");
+const voiceModeDictBtn = document.getElementById("voice-mode-dict");
+const voiceModeChatBtn = document.getElementById("voice-mode-chat");
 const VOICE_KEY = "cenacle:voice";
 let voiceEnabled = false;
 let voiceLangNow = "fa";
+let voiceKind = "dictation"; // "dictation" (readback+confirm) | "chat" (realtime, no confirm)
 let voiceNotice = "";
 let voiceMuted = false;
 let currentCaption = "";
@@ -829,6 +851,8 @@ const VOICE_STATE_TEXT = {
     readback: "خواندن متن شما…",
     confirm: "درست شنیدم؟ «بله» یا «نه» بگو",
     speaking: "در حال صحبت…",
+    listening: "در حال گوش دادن… حرف بزن",
+    thinking: "در حال فکر…",
     off: "",
   },
   en: {
@@ -836,7 +860,9 @@ const VOICE_STATE_TEXT = {
     recording: "Recording… a few seconds of silence finishes",
     readback: "Reading your words back…",
     confirm: "Did I hear that right? Say yes or no",
-    speaking: "Speaking…",
+    speaking: "Speaking… interrupt anytime",
+    listening: "Listening… just talk",
+    thinking: "Thinking…",
     off: "",
   },
 };
@@ -855,8 +881,9 @@ function paintVoiceBar(state, info = {}) {
       voiceNotice || (voiceMuted && state !== "off" ? mutedText : VOICE_STATE_TEXT[voiceLangNow][state]) || state;
   }
   if (voiceLiveEl) {
-    const live =
-      state === "recording"
+    const live = info.partial
+      ? info.partial
+      : state === "recording"
         ? info.interim
           ? info.draft
             ? `${info.draft} ${info.interim}`
@@ -885,7 +912,7 @@ function paintVoiceBar(state, info = {}) {
 }
 function setVoiceNotice(text) {
   voiceNotice = text;
-  paintVoiceBar(voiceSession.state, {});
+  paintVoiceBar(activeVoiceState(), {});
 }
 
 // --- TTS adapter: ChunkSpeaker (voice.js) over speechSynthesis -------
@@ -902,27 +929,231 @@ function pickVoice() {
   const voices = synth.getVoices() || [];
   if (!voices.length) return null;
   const tag = voiceLangTag().toLowerCase();
+  // Language match ONLY. A wrong-language default voice reading Persian
+  // is silent gibberish (Chrome on Linux: no fa voice exists, default is
+  // Google Deutsch — probed live 2026-12-12), and it blocks the server
+  // fallback below from ever engaging.
   return (
     voices.find((v) => v.lang && v.lang.toLowerCase() === tag) ||
     voices.find((v) => v.lang && v.lang.toLowerCase().startsWith(tag.slice(0, 2))) ||
-    voices.find((v) => v.default) ||
-    voices[0]
+    null
   );
 }
-const chunkSpeaker = new ChunkSpeaker({
-  createUtterance: (chunk) => {
-    const u = new SpeechSynthesisUtterance(chunk);
-    const v = pickVoice();
-    if (v) {
-      u.voice = v;
-      u.lang = v.lang;
-    } else {
-      u.lang = voiceLangTag();
+
+// --- Server voice fallback -------------------------------------------
+// When the browser has no voice for the language, utterances go to
+// POST /api/tts (espeak-ng on the server) and play here as audio.
+// Browser voices always win when they exist (the phone path is
+// unchanged). Failures degrade to the captions notice, never silence.
+let serverAudio = null;
+let serverAudioAbort = null;
+let serverTtsToken = 0;
+function stopServerTts() {
+  serverTtsToken += 1;
+  try {
+    serverAudioAbort?.abort();
+  } catch {}
+  serverAudioAbort = null;
+  try {
+    serverAudio?.pause();
+  } catch {}
+  serverAudio = null;
+}
+/** One server-relay utterance: cb(true) played, cb(false) failed. */
+function playServerAudio(text, live, cb) {
+  const token = ++serverTtsToken;
+  const myLive = () => live() && token === serverTtsToken;
+  let settled = false;
+  const done = (ok) => {
+    if (settled || !myLive()) return;
+    settled = true;
+    cb(ok);
+  };
+  (async () => {
+    let fetchTimer = null;
+    try {
+      serverAudioAbort = new AbortController();
+      // A hung relay must cascade to the next tier fast, not sit until
+      // the chunk watchdog (minutes, for one long chunk).
+      fetchTimer = setTimeout(() => {
+        try {
+          serverAudioAbort.abort();
+        } catch {}
+      }, 25000);
+      const resp = await fetch("/api/tts", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text, lang: voiceLangNow }),
+        signal: serverAudioAbort.signal,
+      });
+      if (!resp.ok) throw new Error(`tts ${resp.status}`);
+      if (!myLive()) return;
+      const blob = await resp.blob();
+      clearTimeout(fetchTimer);
+      if (!myLive()) return;
+      const audio = new Audio(URL.createObjectURL(blob));
+      serverAudio = audio;
+      audio.onended = () => {
+        URL.revokeObjectURL(audio.src);
+        if (serverAudio === audio) serverAudio = null;
+        done(true);
+      };
+      audio.onerror = () => {
+        URL.revokeObjectURL(audio.src);
+        if (serverAudio === audio) serverAudio = null;
+        done(false);
+      };
+      await audio.play();
+    } catch {
+      clearTimeout(fetchTimer);
+      done(false);
     }
+  })();
+}
+// --- On-device neural voice -------------------------------------------
+// When the browser has no voice for the language, synthesize locally:
+// transformers.js (lazy CDN import) + Meta MMS-TTS ONNX (quantized,
+// ~38MB) downloaded once into THIS device's cache and run in WASM —
+// zero server load, intelligible Persian. Second tier of playBestTts
+// (below the server Edge relay). The fa weights are the community
+// ONNX conversion of facebook/mms-tts-fas (payam1394/traxlate-mms-tts-fas).
+const ONDEVICE_LIB_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.2/dist/transformers.min.js";
+const ONDEVICE_MODELS = {
+  fa: "payam1394/traxlate-mms-tts-fas", // facebook/mms-tts-fas (ONNX, q8 ≈ 38MB)
+  en: "payam1394/traxlate-mms-tts-eng",
+};
+const onDevicePromises = {};
+let onDeviceToken = 0;
+let onDeviceAudio = null;
+
+function ensureOnDeviceTts() {
+  const lang = voiceLangNow === "en" ? "en" : "fa";
+  if (!onDevicePromises[lang]) {
+    const p = (async () => {
+      const { pipeline } = await import(ONDEVICE_LIB_URL);
+      const tts = await pipeline("text-to-speech", ONDEVICE_MODELS[lang], {
+        dtype: "q8",
+        progress_callback: (prog) => {
+          if (prog?.status === "downloading" && typeof prog.progress === "number" && String(prog.file || "").includes("onnx")) {
+            setVoiceNotice(
+              voiceLangNow === "en"
+                ? `Downloading the on-device voice… ${Math.round(prog.progress)}%`
+                : `در حال دانلود صدای فارسی روی این دستگاه… ${Math.round(prog.progress)}٪`,
+            );
+          }
+        },
+      });
+      clearDownloadNotice();
+      return tts;
+    })();
+    // A failed load must not poison later utterances: clear the cache so
+    // the next speak retries (per-chunk fallback to espeak runs meanwhile).
+    p.catch(() => {
+      if (onDevicePromises[lang] === p) delete onDevicePromises[lang];
+    });
+    onDevicePromises[lang] = p;
+  }
+  return onDevicePromises[lang];
+}
+
+function stopOnDeviceTts() {
+  onDeviceToken += 1;
+  try {
+    onDeviceAudio?.pause();
+  } catch {}
+  onDeviceAudio = null;
+}
+
+/** One on-device utterance: cb(true) played, cb(false) failed. */
+function playOnDeviceAudio(text, live, cb) {
+  const token = ++onDeviceToken;
+  const myLive = () => live() && token === onDeviceToken;
+  let settled = false;
+  const done = (ok) => {
+    if (settled || !myLive()) return;
+    settled = true;
+    cb(ok);
+  };
+  (async () => {
+    try {
+      const tts = await ensureOnDeviceTts();
+      if (!myLive()) return;
+      const out = await tts(text);
+      if (!myLive()) return;
+      const blob = new Blob([floatPcmToWav(out.audio, out.sampling_rate)], { type: "audio/wav" });
+      const audio = new Audio(URL.createObjectURL(blob));
+      onDeviceAudio = audio;
+      audio.onended = () => {
+        URL.revokeObjectURL(audio.src);
+        if (onDeviceAudio === audio) onDeviceAudio = null;
+        done(true);
+      };
+      audio.onerror = () => {
+        URL.revokeObjectURL(audio.src);
+        if (onDeviceAudio === audio) onDeviceAudio = null;
+        done(false);
+      };
+      await audio.play();
+    } catch {
+      done(false);
+    }
+  })();
+}
+
+let ttsChainToken = 0;
+function stopBestTts() {
+  ttsChainToken += 1;
+  stopOnDeviceTts();
+  stopServerTts();
+}
+const captionsOnlyNoticeText = () =>
+  voiceLangNow === "en"
+    ? "No speech output available — replies will show as captions only."
+    : "خواندن صوتی در دسترس نیست؛ پاسخ‌ها فقط به‌صورت زیرنویس نمایش داده می‌شوند.";
+/** Output tier chain for one chunk: server relay (/api/tts — Edge neural
+ *  voices relayed from Microsoft, espeak inside the server as last
+ *  resort) → on-device MMS → captions + notice. Never silent. */
+function playBestTts(text, cbs, { quiet = false } = {}) {
+  const token = ++ttsChainToken;
+  const live = () => token === ttsChainToken;
+  let settled = false;
+  const succeed = () => {
+    if (settled || !live()) return;
+    settled = true;
+    cbs?.onend?.();
+  };
+  const failAll = () => {
+    if (settled || !live()) return;
+    settled = true;
+    if (!quiet) setVoiceNotice(captionsOnlyNoticeText());
+    cbs?.onerror?.();
+  };
+  playServerAudio(text, live, (ok) => {
+    if (settled || !live()) return;
+    if (ok) return succeed();
+    playOnDeviceAudio(text, live, (ok2) => {
+      if (settled || !live()) return;
+      if (ok2) succeed();
+      else failAll();
+    });
+  });
+}
+
+const speakerDrivers = {
+  createUtterance: (chunk) => {
+    const v = pickVoice();
+    if (!v) return { bestTts: chunk }; // no browser voice: chained tiers speak it (server relay -> on-device -> captions)
+    const u = new SpeechSynthesisUtterance(chunk);
+    u.voice = v;
+    u.lang = v.lang;
     u.rate = 1.05;
     return u;
   },
   speakUtterance: (u, cbs) => {
+    if (u.bestTts != null) {
+      playBestTts(u.bestTts, cbs);
+      return;
+    }
     u.onend = cbs.onend;
     u.onerror = cbs.onerror;
     window.speechSynthesis.speak(u);
@@ -931,43 +1162,68 @@ const chunkSpeaker = new ChunkSpeaker({
     try {
       window.speechSynthesis?.cancel();
     } catch {}
+    stopBestTts();
   },
-});
+};
+const chunkSpeaker = new ChunkSpeaker(speakerDrivers);
+// Server/on-device tiers have no long-utterance cutoff (mp3/WAV blobs,
+// not speechSynthesis): speak the whole text as ONE chunk so a readback
+// («درست شنیدم؟» + draft) has no per-sentence relay latency between
+// the question and the sentence itself.
+const chunkSpeakerLong = new ChunkSpeaker({ ...speakerDrivers, singleChunkMaxChars: 1500 });
 let adapterGen = 0;
 let ttsPrimed = false;
 function primeSpeechSynthesis() {
   if (ttsPrimed) return;
   ttsPrimed = true;
+  const word = voiceLangNow === "en" ? "Hi" : "سلام";
+  // No browser voice for this language (Linux Chrome fa): prime with
+  // the chained tiers (server Edge relay first) — gesture unlock and
+  // an audible "mic on" either way.
+  if (!pickVoice()) {
+    playBestTts(word, {}, { quiet: true });
+    return;
+  }
   const synth = window.speechSynthesis;
   if (!synth) return;
   try {
     // A real (short) word at full volume inside the toggle click: the
     // gesture unlock Android Chrome requires, and an audible "mic on".
-    const u = new SpeechSynthesisUtterance(voiceLangNow === "en" ? "Hi" : "سلام");
+    const u = new SpeechSynthesisUtterance(word);
     synth.speak(u);
   } catch {}
 }
 function speakAdapter(text, onend) {
   const synth = window.speechSynthesis;
-  if (!synth) {
-    onend?.();
-    return;
-  }
   const gen = ++adapterGen;
   const begin = () => {
     if (gen !== adapterGen) return;
     currentCaption = text;
     lastCaptionText = text;
-    paintVoiceBar(voiceSession.state, lastVoiceInfo);
-    chunkSpeaker.speak(text, () => {
-      if (gen === adapterGen) {
-        currentCaption = "";
-        paintVoiceBar(voiceSession.state, lastVoiceInfo);
-      }
-      onend?.();
-    });
+    paintVoiceBar(activeVoiceState(), lastVoiceInfo);
+    const startSpeaking = () => {
+      if (gen !== adapterGen) return;
+      const speaker = pickVoice() ? chunkSpeaker : chunkSpeakerLong;
+      speaker.speak(text, () => {
+        if (gen === adapterGen) {
+          currentCaption = "";
+          paintVoiceBar(activeVoiceState(), lastVoiceInfo);
+        }
+        onend?.();
+      });
+    };
+    // No browser voice: the server relay speaks immediately; warm the
+    // on-device model in the background so it is ready if the relay
+    // ever fails on this device. Watchdog still guards every chunk.
+    if (pickVoice()) startSpeaking();
+    else {
+      ensureOnDeviceTts().catch(() => {});
+      startSpeaking();
+    }
   };
-  if (synth.getVoices().length > 0) {
+  // No speechSynthesis at all: begin() routes every chunk to the server
+  // voice; if that fails too, playBestTts raises the captions notice.
+  if (!synth || synth.getVoices().length > 0) {
     begin();
     return;
   }
@@ -978,17 +1234,9 @@ function speakAdapter(text, onend) {
     synth.removeEventListener?.("voiceschanged", onVoices);
     clearTimeout(waitH);
     if (gen !== adapterGen) return;
-    if (synth.getVoices().length === 0) {
-      setVoiceNotice(
-        voiceLangNow === "en"
-          ? "This device has no speech voice — replies will show as captions only."
-          : "این دستگاه صدای خواندن ندارد؛ پاسخ‌ها فقط به‌صورت زیرنویس نمایش داده می‌شوند.",
-      );
-      lastCaptionText = text; // captions-only mode: the reply still shows under the orb
-      paintVoiceBar(voiceSession.state, lastVoiceInfo);
-      onend?.();
-      return;
-    }
+    // Voices may still be empty, or have no match for this language:
+    // begin() anyway — createUtterance picks a browser voice when one
+    // matches, else the server voice, else captions (playBestTts).
     begin();
   };
   const waitH = setTimeout(onVoices, 1500);
@@ -999,6 +1247,7 @@ function stopSpeakAdapter() {
   adapterGen += 1;
   currentCaption = "";
   chunkSpeaker.cancel();
+  chunkSpeakerLong.cancel();
 }
 
 // --- Recognition adapter (continuous; auto-restarts while voice is on) ---
@@ -1007,6 +1256,22 @@ let recognition = null;
 let recognitionWanted = false;
 let recognitionRestart = null;
 let recognitionErrors = 0;
+const fallbackHearingNoticeText = () =>
+  voiceLangNow === "en"
+    ? "Browser hearing isn't working here — listening on this device instead."
+    : "گوش مرورگر اینجا کار نمی‌کند — با مدل روی دستگاه گوش می‌دهم.";
+const recorderFailNoticeText = () =>
+  voiceLangNow === "en"
+    ? "Fallback hearing isn't available — type instead, or open this page in Chrome."
+    : "شنیدن جایگزین در دسترس نیست — تایپ کن، یا این صفحه را در Chrome باز کن.";
+/** Browser recognition is missing/dead on this device: hear on-device
+ *  (sherpa below) instead of fake-listening or dying; the recorder/
+ *  server tier remains underneath sherpa. */
+function fallBackToRecorder() {
+  recognitionWanted = false;
+  startSherpaLoop();
+  setVoiceNotice(fallbackHearingNoticeText());
+}
 function ensureRecognition() {
   if (recognition || !SRClass) return;
   const rec = new SRClass();
@@ -1033,6 +1298,14 @@ function ensureRecognition() {
       setVoiceNotice(voiceLangNow === "en" ? "Microphone permission denied — allow it in the browser, then toggle voice again." : "دسترسی میکروفون رد شد — در مرورگر اجازه بده و دوباره صوت را روشن کن.");
     } else if (event.error === "audio-capture") {
       setVoiceNotice(voiceLangNow === "en" ? "No microphone found." : "میکروفونی پیدا نشد.");
+    } else if (event.error === "network" || event.error === "language-not-supported") {
+      // The browser HAS SpeechRecognition and captures the mic, but its
+      // service is unusable here: Brave dies network-dead in <1s on
+      // every platform (probed live 2026-12-12; Chrome on the same
+      // machine sustains sessions), Safari may reject fa-IR outright.
+      // Retrying would spin the loop while the bar claims "listening":
+      // stop asking the browser and hear via the server instead.
+      fallBackToRecorder();
     }
   };
   rec.onend = () => {
@@ -1045,12 +1318,8 @@ function ensureRecognition() {
           ensureRecognition();
         } else {
           // Retrying forever in silence would leave the bar claiming we
-          // are listening while nothing is: fail loud instead.
-          setVoiceNotice(
-            voiceLangNow === "en"
-              ? "Recognition keeps stopping — toggle voice off and on again."
-              : "تشخیص صدا مدام قطع می‌شود — صوت را خاموش و دوباره روشن کن.",
-          );
+          // are listening while nothing is: hear via the server instead.
+          fallBackToRecorder();
         }
       }, 250);
     }
@@ -1069,22 +1338,25 @@ function ensureRecognition() {
         clearTimeout(recognitionRestart);
         recognitionRestart = setTimeout(ensureRecognition, 300);
       } else {
-        setVoiceNotice(
-          voiceLangNow === "en"
-            ? "Recognition keeps stopping — toggle voice off and on again."
-            : "تشخیص صدا مدام قطع می‌شود — صوت را خاموش و دوباره روشن کن.",
-        );
+        fallBackToRecorder();
       }
     }
   }
 }
 function startRecognitionLoop() {
+  if (voiceKind === "chat") {
+    startSherpaLoop(voiceLangNow === "en" ? "en" : "fa");
+    return;
+  }
+  if (recorderMode) {
+    if (sherpaActive) startSherpaLoop();
+    else startRecorderLoop();
+    return;
+  }
   if (!SRClass) {
-    setVoiceNotice(
-      voiceLangNow === "en"
-        ? "This browser has no speech input — bot replies will still be read aloud."
-        : "این مرورگر ورودی صوتی ندارد؛ پاسخ‌های بات همچنان خوانده می‌شوند.",
-    );
+    // No browser recognition at all (Firefox, iOS Chrome/WebKit):
+    // hear on-device (sherpa) instead of degrading to read-only.
+    startSherpaLoop();
     return;
   }
   recognitionWanted = true;
@@ -1098,6 +1370,503 @@ function stopRecognitionLoop() {
     recognition?.stop();
   } catch {}
   recognition = null;
+  stopSherpaLoop();
+  stopRecorderLoop();
+}
+
+// --- Recorder input fallback (no working SpeechRecognition) ----------
+// The mic is recorded locally, segmented by silence, decoded to 16kHz
+// WAV in-page, and transcribed by POST /api/stt. Finals feed
+// voiceSession.hear() exactly like browser finals, so the state
+// machine (silence-end, readback confirm, echo-ignore) is unchanged.
+// Runs only when browser recognition is missing/dead (see above);
+// browser recognition always wins where it works.
+let recorderMode = false;
+let recorderWanted = false;
+let recorderStream = null;
+let recorderCtx = null;
+let recorderAnalyser = null;
+let recorderMedia = null;
+let recorderTick = null;
+let recorderChunks = [];
+let recorderRecording = false;
+let recorderSpeechMs = 0;
+let recorderQuietMs = 0;
+let recorderHotMs = 0;
+let recorderUploading = false;
+let recorderPendingBlob = null;
+const REC_TICK_MS = 100;
+const REC_RMS_THRESHOLD = 0.02;
+const REC_QUIET_END_MS = 1200;
+const REC_MIN_SPEECH_MS = 600;
+const REC_MAX_SEGMENT_MS = 20000;
+
+function recorderTickFn() {
+  if (!recorderAnalyser || !recorderMedia) return;
+  const buf = new Float32Array(recorderAnalyser.fftSize);
+  recorderAnalyser.getFloatTimeDomainData(buf);
+  let sum = 0;
+  for (const v of buf) sum += v * v;
+  const rms = Math.sqrt(sum / buf.length);
+  const loud = rms > REC_RMS_THRESHOLD;
+  if (recorderRecording) {
+    if (loud) {
+      recorderSpeechMs += REC_TICK_MS;
+      recorderQuietMs = 0;
+    } else {
+      recorderQuietMs += REC_TICK_MS;
+    }
+    if ((recorderQuietMs >= REC_QUIET_END_MS && recorderSpeechMs >= REC_MIN_SPEECH_MS) || recorderSpeechMs + recorderQuietMs >= REC_MAX_SEGMENT_MS) {
+      try {
+        recorderMedia.stop();
+      } catch {}
+    }
+  } else if (loud) {
+    recorderHotMs += REC_TICK_MS;
+    if (recorderHotMs >= 2 * REC_TICK_MS) {
+      recorderChunks = [];
+      recorderSpeechMs = recorderHotMs;
+      recorderQuietMs = 0;
+      recorderRecording = true;
+      try {
+        recorderMedia.start(250);
+      } catch {
+        recorderRecording = false;
+      }
+    }
+  } else {
+    recorderHotMs = 0;
+  }
+}
+
+async function blobToWav16k(blob) {
+  const decoded = await recorderCtx.decodeAudioData(await blob.arrayBuffer());
+  const rate = 16000;
+  const ratio = decoded.sampleRate / rate;
+  const ch0 = decoded.getChannelData(0);
+  const ch1 = decoded.numberOfChannels > 1 ? decoded.getChannelData(1) : null;
+  const outLen = Math.max(1, Math.floor(ch0.length / ratio));
+  const pcm = new Int16Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    const idx = Math.min(ch0.length - 1, Math.floor(i * ratio));
+    let v = ch1 ? (ch0[idx] + ch1[idx]) / 2 : ch0[idx];
+    v = Math.max(-1, Math.min(1, v));
+    pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
+  }
+  const buf = new ArrayBuffer(44 + pcm.byteLength);
+  const dv = new DataView(buf);
+  const wstr = (o, s) => {
+    for (let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i));
+  };
+  wstr(0, "RIFF");
+  dv.setUint32(4, 36 + pcm.byteLength, true);
+  wstr(8, "WAVEfmt ");
+  dv.setUint32(16, 16, true);
+  dv.setUint16(20, 1, true);
+  dv.setUint16(22, 1, true);
+  dv.setUint32(24, rate, true);
+  dv.setUint32(28, rate * 2, true);
+  dv.setUint16(32, 2, true);
+  dv.setUint16(34, 16, true);
+  wstr(36, "data");
+  dv.setUint32(40, pcm.byteLength, true);
+  new Int16Array(buf, 44).set(pcm);
+  return new Blob([buf], { type: "audio/wav" });
+}
+
+async function finalizeRecorderSegment() {
+  recorderPendingBlob = new Blob(recorderChunks, { type: recorderChunks[0]?.type || "audio/webm" });
+  recorderChunks = [];
+  if (recorderUploading) return;
+  recorderUploading = true;
+  try {
+    while (recorderPendingBlob) {
+      const blob = recorderPendingBlob;
+      recorderPendingBlob = null;
+      if (!blob.size || voiceMuted || !voiceEnabled) continue;
+      try {
+        const wav = await blobToWav16k(blob);
+        const resp = await fetch(`/api/stt?lang=${voiceLangNow}`, {
+          method: "POST",
+          headers: { "content-type": "audio/wav" },
+          body: wav,
+        });
+        if (!resp.ok) throw new Error(`stt ${resp.status}`);
+        const { text } = await resp.json();
+        if (text && !voiceMuted && voiceEnabled) voiceSession.hear({ text, final: true });
+      } catch {
+        if (voiceEnabled) setVoiceNotice(recorderFailNoticeText());
+      }
+    }
+  } finally {
+    recorderUploading = false;
+  }
+}
+
+function startRecorderLoop() {
+  recorderMode = true;
+  if (recorderWanted) return;
+  if (!window.MediaRecorder || !navigator.mediaDevices?.getUserMedia) {
+    setVoiceNotice(recorderFailNoticeText());
+    return;
+  }
+  recorderWanted = true;
+  (async () => {
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    } catch (e) {
+      recorderWanted = false;
+      setVoiceNotice(
+        e?.name === "NotFoundError"
+          ? voiceLangNow === "en"
+            ? "No microphone found."
+            : "میکروفونی پیدا نشد."
+          : voiceLangNow === "en"
+            ? "Microphone permission denied — allow it in the browser, then toggle voice again."
+            : "دسترسی میکروفون رد شد — در مرورگر اجازه بده و دوباره صوت را روشن کن.",
+      );
+      return;
+    }
+    if (!recorderWanted) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    recorderStream = stream;
+    recorderCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const src = recorderCtx.createMediaStreamSource(stream);
+    recorderAnalyser = recorderCtx.createAnalyser();
+    recorderAnalyser.fftSize = 2048;
+    src.connect(recorderAnalyser);
+    const mime =
+      ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"].find((m) => window.MediaRecorder.isTypeSupported?.(m)) || "";
+    try {
+      recorderMedia = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+    } catch {
+      recorderWanted = false;
+      setVoiceNotice(recorderFailNoticeText());
+      return;
+    }
+    recorderMedia.ondataavailable = (e) => {
+      if (e.data?.size) recorderChunks.push(e.data);
+    };
+    recorderMedia.onstop = () => {
+      recorderRecording = false;
+      void finalizeRecorderSegment();
+    };
+    recorderTick = setInterval(recorderTickFn, REC_TICK_MS);
+  })();
+}
+
+function stopRecorderLoop() {
+  recorderWanted = false;
+  if (recorderTick) {
+    clearInterval(recorderTick);
+    recorderTick = null;
+  }
+  try {
+    if (recorderMedia?.state === "recording") recorderMedia.stop();
+  } catch {}
+  recorderMedia = null;
+  recorderChunks = [];
+  recorderPendingBlob = null;
+  recorderRecording = false;
+  try {
+    recorderStream?.getTracks().forEach((t) => t.stop());
+  } catch {}
+  recorderStream = null;
+  try {
+    recorderCtx?.close();
+  } catch {}
+  recorderCtx = null;
+  recorderAnalyser = null;
+}
+
+// --- Sherpa on-device hearing (no SpeechRecognition needed) -----------
+// sherpa-onnx WASM runtime vendored under /sherpa/ (Apache-2.0, see
+// public/sherpa/README.provenance.txt) + Shenava Persian streaming
+// model (~70MB int8) fetched once from Hugging Face into MEMFS and
+// cached in Cache Storage on THIS device — works in every browser,
+// zero server load. Streaming partials feed hear() like SR events;
+// endpoint finals come from sherpa's own endpoint rules.
+const SHERPA_MODELS = {
+  fa: {
+    base: "https://huggingface.co/Reza2kn/Shenava-Rizeh-v1.6-sherpa-onnx/resolve/main/",
+    files: [
+      ["encoder.onnx", "streaming/encoder.int8.onnx"],
+      ["decoder.onnx", "decoder.int8.onnx"],
+      ["joiner.onnx", "joiner.int8.onnx"],
+      ["tokens.txt", "tokens.txt"],
+    ],
+    modelType: "nemo_transducer",
+    decodingMethod: "modified_beam_search",
+    rule1: 2.4,
+    rule2: 1.2,
+  },
+  en: {
+    base: "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-20M-2023-02-17/resolve/main/",
+    files: [
+      ["encoder.onnx", "encoder-epoch-99-avg-1.int8.onnx"],
+      ["decoder.onnx", "decoder-epoch-99-avg-1.int8.onnx"],
+      ["joiner.onnx", "joiner-epoch-99-avg-1.int8.onnx"],
+      ["tokens.txt", "tokens.txt"],
+    ],
+    modelType: "",
+    decodingMethod: "greedy_search",
+    rule1: 1.2, // snappy endpointing for realtime chat
+    rule2: 0.8,
+  },
+};
+let sherpaActive = false;
+let sherpaWanted = false;
+const sherpaPromises = {};
+let sherpaRecognizer = null;
+let sherpaStreamObj = null;
+let sherpaMediaStream = null;
+let sherpaCtx = null;
+let sherpaSourceNode = null;
+let sherpaProcessorNode = null;
+let sherpaRecordRate = 16000;
+
+function loadClassicScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = src;
+    s.onload = resolve;
+    s.onerror = () => reject(new Error(`script ${src}`));
+    document.head.appendChild(s);
+  });
+}
+
+async function fetchSherpaModelFile(name, url) {
+  let cache = null;
+  try {
+    cache = await caches.open("cenacle-sherpa-v1");
+  } catch {}
+  if (cache) {
+    const hit = await cache.match(url).catch(() => null);
+    if (hit) return new Uint8Array(await hit.arrayBuffer());
+  }
+  // One transient network hiccup mid-download (HF edges throttle/reset)
+  // must not kill the whole hearing tier: retry the file twice.
+  let buf = null;
+  let lastErr = null;
+  for (let attempt = 0; attempt < 3 && !buf; attempt++) {
+    try {
+      const resp = await fetch(url);
+      if (!resp.ok) throw new Error(`model ${name} ${resp.status}`);
+      const total = Number(resp.headers.get("content-length") || 0);
+      // Acquire the reader ONLY on the progress path: getReader() locks
+      // the body, and the arrayBuffer() fallback then throws
+      // "body stream is locked" (tokens.txt arrives chunked, no length).
+      const reader = total > 0 ? resp.body?.getReader() : null;
+      if (reader) {
+        const chunks = [];
+        let received = 0;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(value);
+          received += value.length;
+          if (name === "encoder.onnx") {
+            const pct = Math.round((received / total) * 100);
+            setVoiceNotice(
+              voiceLangNow === "en"
+                ? `Downloading the on-device hearing model… ${pct}%`
+                : `در حال دانلود مدل شنیدن روی این دستگاه… ${pct}٪`,
+            );
+          }
+        }
+        buf = new Uint8Array(received);
+        let off = 0;
+        for (const c of chunks) {
+          buf.set(c, off);
+          off += c.length;
+        }
+      } else {
+        buf = new Uint8Array(await resp.arrayBuffer());
+      }
+    } catch (err) {
+      lastErr = err;
+      buf = null;
+    }
+  }
+  if (!buf) throw lastErr || new Error(`model ${name}`);
+  try {
+    await cache?.put(url, new Response(buf.slice().buffer));
+  } catch {}
+  return buf;
+}
+
+function ensureSherpaRecognizer(langKey = "fa") {
+  const model = SHERPA_MODELS[langKey] || SHERPA_MODELS.fa;
+  if (!sherpaPromises[langKey]) {
+    sherpaPromises[langKey] = (async () => {
+      await loadClassicScript("/sherpa/sherpa-onnx-asr.js");
+      const Mod = (window.Module = window.Module || {});
+      const ready = new Promise((res) => {
+        Mod.onRuntimeInitialized = res;
+      });
+      // Absolute /sherpa/ resolution: the glue's scriptDirectory is
+      // unreliable for dynamically-inserted scripts (it resolved the
+      // .data package at the server root → 404 → runtime abort).
+      Mod.locateFile = (path) => "/sherpa/" + path.split("/").pop();
+      await loadClassicScript("/sherpa/sherpa-onnx-wasm-main-asr.js");
+      await ready;
+      const FSglobal = window.FS || Mod.FS;
+      for (const [name, rel] of model.files) {
+        FSglobal.writeFile(name, await fetchSherpaModelFile(name, model.base + rel));
+      }
+      const recognizer = window.createOnlineRecognizer(Mod, {
+        featConfig: { sampleRate: 16000, featureDim: 80 },
+        modelConfig: {
+          transducer: { encoder: "./encoder.onnx", decoder: "./decoder.onnx", joiner: "./joiner.onnx" },
+          paraformer: { encoder: "", decoder: "" },
+          zipformer2Ctc: { model: "" },
+          nemoCtc: { model: "" },
+          toneCtc: { model: "" },
+          tokens: "./tokens.txt",
+          numThreads: 1,
+          provider: "cpu",
+          debug: 0,
+          modelType: model.modelType,
+          modelingUnit: "cjkchar",
+          bpeVocab: "",
+        },
+        decodingMethod: model.decodingMethod,
+        maxActivePaths: 4,
+        enableEndpoint: 1,
+        rule1MinTrailingSilence: model.rule1,
+        rule2MinTrailingSilence: model.rule2,
+        rule3MinUtteranceLength: 20,
+        hotwordsFile: "",
+        hotwordsScore: 1.5,
+        ctcFstDecoderConfig: { graph: "", maxActive: 3000 },
+        ruleFsts: "",
+        ruleFars: "",
+      });
+      for (const [name] of model.files) {
+        try {
+          FSglobal.unlink(name); // weights now live in the recognizer
+        } catch {}
+      }
+      clearDownloadNotice();
+      return recognizer;
+    })();
+    sherpaPromises[langKey].catch(() => {
+      delete sherpaPromises[langKey];
+    });
+  }
+  return sherpaPromises[langKey];
+}
+
+function startSherpaLoop(langKey = "fa") {
+  recorderMode = true;
+  if (sherpaWanted) return;
+  if (!navigator.mediaDevices?.getUserMedia) {
+    setVoiceNotice(recorderFailNoticeText());
+    return;
+  }
+  // Create + resume the AudioContext SYNCHRONOUSLY, still inside the
+  // toggle click's call stack: created after the recognizer-load awaits
+  // it starts "suspended" and onaudioprocess never fires (deaf sherpa).
+  try {
+    sherpaCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+    sherpaCtx.resume().catch(() => {});
+  } catch {
+    sherpaCtx = null;
+  }
+  const myCtx = sherpaCtx;
+  sherpaWanted = true;
+  (async () => {
+    let recognizer;
+    try {
+      recognizer = await ensureSherpaRecognizer(langKey);
+    } catch {
+      sherpaWanted = false;
+      sherpaActive = false;
+      startRecorderLoop(); // last hearing tier (server STT; dormant -> loud notice)
+      return;
+    }
+    sherpaRecognizer = recognizer;
+    if (!sherpaWanted) return;
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    } catch (e) {
+      sherpaWanted = false;
+      setVoiceNotice(
+        e?.name === "NotFoundError"
+          ? voiceLangNow === "en"
+            ? "No microphone found."
+            : "میکروفونی پیدا نشد."
+          : voiceLangNow === "en"
+            ? "Microphone permission denied — allow it in the browser, then toggle voice again."
+            : "دسترسی میکروفون رد شد — در مرورگر اجازه بده و دوباره صوت را روشن کن.",
+      );
+      return;
+    }
+    if (!sherpaWanted || sherpaCtx !== myCtx) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    sherpaMediaStream = stream;
+    sherpaActive = true;
+    if (!sherpaCtx) {
+      try {
+        sherpaCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+      } catch {
+        sherpaCtx = null;
+      }
+    }
+    if (!sherpaCtx) return;
+    sherpaCtx.resume().catch(() => {});
+    sherpaRecordRate = sherpaCtx.sampleRate;
+    sherpaSourceNode = sherpaCtx.createMediaStreamSource(stream);
+    sherpaProcessorNode = sherpaCtx.createScriptProcessor(4096, 1, 1);
+    sherpaStreamObj = recognizer.createStream();
+    const srStream = sherpaStreamObj;
+    sherpaProcessorNode.onaudioprocess = (e) => {
+      if (!sherpaWanted || voiceMuted) return;
+      const samples = downsampleFloat(e.inputBuffer.getChannelData(0), sherpaRecordRate, 16000);
+      srStream.acceptWaveform(16000, samples);
+      while (recognizer.isReady(srStream)) recognizer.decode(srStream);
+      const text = recognizer.getResult(srStream).text;
+      if (recognizer.isEndpoint(srStream)) {
+        if (text) {
+          if (voiceKind === "chat") voiceChatSession.hearFinal(text);
+          else voiceSession.hear({ text, final: true });
+        }
+        recognizer.reset(srStream);
+      } else if (text) {
+        if (voiceKind === "chat") voiceChatSession.hearPartial(text);
+        else voiceSession.hear({ text, final: false });
+      }
+    };
+    sherpaSourceNode.connect(sherpaProcessorNode);
+    sherpaProcessorNode.connect(sherpaCtx.destination); // silent output; keeps the processor running
+  })();
+}
+
+function stopSherpaLoop() {
+  sherpaWanted = false;
+  try {
+    sherpaProcessorNode?.disconnect();
+  } catch {}
+  try {
+    sherpaSourceNode?.disconnect();
+  } catch {}
+  sherpaProcessorNode = null;
+  sherpaSourceNode = null;
+  try {
+    sherpaMediaStream?.getTracks().forEach((t) => t.stop());
+  } catch {}
+  sherpaMediaStream = null;
+  try {
+    sherpaCtx?.close();
+  } catch {}
+  sherpaCtx = null;
+  sherpaStreamObj = null;
 }
 
 const voiceSession = new VoiceSession({
@@ -1109,6 +1878,66 @@ const voiceSession = new VoiceSession({
   },
   onState: paintVoiceBar,
 });
+
+// Realtime chat mode: sherpa en hearing, sentences spoken as the reply
+// streams, talking over speech stops it and steers. No confirm loop.
+const chatStreamerMain = new SentenceStreamer();
+let chatPrimedMain = false;
+const voiceChatSession = new VoiceChatSession({
+  speak: (text, onend) => speakAdapter(text, onend),
+  stopSpeak: () => stopSpeakAdapter(),
+  send: (text, { steer } = {}) => {
+    if (currentBotId) postBotMessage(text, { source: "voice" });
+    else if (steer) sendMessage("steer", text, { source: "voice" });
+    else sendMessage("prompt", text, { source: "voice" });
+  },
+  onState: (state, info) => paintVoiceBar(state, info),
+  isBusy: () => !currentBotId && lastSnapshot?.status?.id === "working",
+});
+
+function lastAssistantText(messages) {
+  const last = [...(messages || [])].reverse().find((m) => m.role === "assistant");
+  if (!last) return { id: null, text: "" };
+  const text = (last.blocks || [])
+    .filter((b) => b.kind === "text")
+    .map((b) => b.text || "")
+    .join("\n");
+  return { id: last.id, text };
+}
+
+function primeChatStreamer() {
+  if (!lastSnapshot) return;
+  const { id, text } = lastAssistantText(viewModel(lastSnapshot).messages);
+  if (!id || !text) return;
+  chatStreamerMain.reset(id);
+  chatStreamerMain.push(id, text);
+  chatStreamerMain.flush(); // discard: history is never spoken
+  chatPrimedMain = true;
+}
+
+function feedChatStreamer(view) {
+  const { id, text } = lastAssistantText(view.messages);
+  if (!id || !text) return;
+  if (!chatPrimedMain) {
+    chatStreamerMain.reset(id);
+    chatStreamerMain.push(id, text);
+    chatStreamerMain.flush();
+    chatPrimedMain = true;
+    return;
+  }
+  for (const sentence of chatStreamerMain.push(id, text)) {
+    const spoken = stripForSpeech(sentence);
+    if (spoken) voiceChatSession.speakReply(spoken);
+  }
+}
+
+function settleChatStreamer() {
+  for (const sentence of chatStreamerMain.flush()) {
+    const spoken = stripForSpeech(sentence);
+    if (spoken) voiceChatSession.speakReply(spoken);
+  }
+  voiceChatSession.replyDone();
+}
 
 function speakCollected(items, nav) {
   const continued = voiceLangNow === "en" ? "continued on screen." : "ادامه در صفحه است.";
@@ -1131,15 +1960,24 @@ function maybeSpeakMain(view) {
 function storedVoicePrefs() {
   try {
     const raw = JSON.parse(localStorage.getItem(VOICE_KEY) || "{}");
-    return { on: !!raw.on, lang: raw.lang === "en" ? "en" : "fa" };
+    return { on: !!raw.on, lang: raw.lang === "en" ? "en" : "fa", mode: raw.mode === "chat" ? "chat" : "dictation" };
   } catch {
-    return { on: false, lang: "fa" };
+    return { on: false, lang: "fa", mode: "dictation" };
   }
 }
 function persistVoicePrefs() {
   try {
-    localStorage.setItem(VOICE_KEY, JSON.stringify({ on: voiceEnabled, lang: voiceLangNow }));
+    localStorage.setItem(VOICE_KEY, JSON.stringify({ on: voiceEnabled, lang: voiceLangNow, mode: voiceKind }));
   } catch {}
+}
+const activeVoiceState = () => (voiceKind === "chat" ? voiceChatSession.state : voiceSession.state);
+/** A finished model download must not leave its progress notice stuck
+ *  on the bar forever (voiceNotice wins over the state text). */
+function clearDownloadNotice() {
+  if (voiceNotice && (voiceNotice.includes("Downloading the on-device") || voiceNotice.includes("دانلود مدل"))) {
+    voiceNotice = "";
+    paintVoiceBar(activeVoiceState(), lastVoiceInfo);
+  }
 }
 function postVoiceMode() {
   fetch("/api/voice-mode", {
@@ -1157,21 +1995,31 @@ function applyVoice(on) {
   if (voiceBar) voiceBar.hidden = !on;
   if (voiceLangSelect) voiceLangSelect.value = voiceLangNow;
   if (on) {
-    voiceSession.enable(voiceLangNow);
-    primeMainSpoken();
-    if (!window.speechSynthesis) {
-      setVoiceNotice(voiceLangNow === "en" ? "This device has no speech output." : "این دستگاه صدای خواندن ندارد.");
+    if (voiceKind === "chat") {
+      voiceSession.disable();
+      voiceChatSession.enable();
+      primeChatStreamer();
+    } else {
+      voiceChatSession.disable();
+      voiceSession.enable(voiceLangNow);
+      primeMainSpoken();
     }
+    // No missing-synthesis notice here: without speechSynthesis the
+    // server voice speaks instead, and only a real failure (in
+    // playBestTts) earns the captions notice.
     primeSpeechSynthesis(); // inside the toggle click: unlocks Android TTS gesture gate
     startRecognitionLoop();
     voiceEndBtn?.focus();
   } else {
     voiceSession.disable();
+    voiceChatSession.disable();
+    recorderMode = false; // next enable retries browser recognition first
+    sherpaActive = false;
     stopRecognitionLoop();
   }
   persistVoicePrefs();
   postVoiceMode();
-  paintVoiceBar(voiceSession.state, {});
+  paintVoiceBar(activeVoiceState(), {});
 }
 voiceToggleBtn?.addEventListener("click", () => applyVoice(!voiceEnabled));
 voiceLangSelect?.addEventListener("change", () => {
@@ -1180,11 +2028,11 @@ voiceLangSelect?.addEventListener("change", () => {
   persistVoicePrefs();
   postVoiceMode();
   if (voiceEnabled) {
-    const was = recognitionWanted;
+    const was = recognitionWanted || recorderMode;
     stopRecognitionLoop();
     if (was) startRecognitionLoop();
   }
-  paintVoiceBar(voiceSession.state, {});
+  paintVoiceBar(activeVoiceState(), {});
 });
 voiceRepeatBtn?.addEventListener("click", () => {
   const t = activeNav().repeat();
@@ -1208,8 +2056,26 @@ voiceMuteBtn?.addEventListener("click", () => {
   if (!voiceEnabled) return;
   if (voiceMuted) stopRecognitionLoop();
   else startRecognitionLoop();
-  paintVoiceBar(voiceSession.state, lastVoiceInfo);
+  paintVoiceBar(activeVoiceState(), lastVoiceInfo);
 });
+function paintModeButtons() {
+  voiceModeDictBtn?.setAttribute("aria-pressed", String(voiceKind !== "chat"));
+  voiceModeChatBtn?.setAttribute("aria-pressed", String(voiceKind === "chat"));
+}
+function setVoiceKind(kind) {
+  if (kind === voiceKind) return;
+  voiceKind = kind;
+  paintModeButtons();
+  persistVoicePrefs();
+  if (voiceEnabled) {
+    applyVoice(false);
+    applyVoice(true);
+  } else {
+    paintVoiceBar(activeVoiceState(), {});
+  }
+}
+voiceModeDictBtn?.addEventListener("click", () => setVoiceKind("dictation"));
+voiceModeChatBtn?.addEventListener("click", () => setVoiceKind("chat"));
 function voiceFocusables() {
   return [...voiceBar.querySelectorAll("button:not([disabled]), select, [tabindex]")].filter(
     (el) => el.offsetParent !== null || el === document.activeElement,
@@ -1250,6 +2116,8 @@ document.addEventListener(
 {
   const prefs = storedVoicePrefs();
   voiceLangNow = prefs.lang;
+  voiceKind = prefs.mode;
+  paintModeButtons();
   if (prefs.on) applyVoice(true);
   else if (voiceLangSelect) voiceLangSelect.value = voiceLangNow;
 }
@@ -1343,6 +2211,10 @@ function paintBotMessages(messages) {
     if (botSpokenPrimedGen !== botViewGeneration) {
       collectSpeakable(list, spokenKeysBot);
       botSpokenPrimedGen = botViewGeneration;
+    } else if (voiceKind === "chat") {
+      const items = collectSpeakable(list, spokenKeysBot);
+      for (const sentence of items.flatMap((i) => splitForSpeech(stripForSpeech(i.text)))) voiceChatSession.speakReply(sentence);
+      if (items.length) voiceChatSession.replyDone();
     } else {
       speakCollected(collectSpeakable(list, spokenKeysBot), navBot);
     }

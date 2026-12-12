@@ -217,6 +217,60 @@ export function collectSpeakable(messages, spokenKeys) {
   return out;
 }
 
+/** Box-average downsample to the target rate (mic ctx rate -> 16kHz ASR).
+ *  Identity (same array) when already at the target rate. */
+export function downsampleFloat(buffer, fromRate, toRate = 16000) {
+  if (!fromRate || fromRate === toRate) return buffer;
+  const ratio = fromRate / toRate;
+  const newLength = Math.round(buffer.length / ratio);
+  const result = new Float32Array(newLength);
+  let offsetResult = 0;
+  let offsetBuffer = 0;
+  while (offsetResult < result.length) {
+    const nextOffsetBuffer = Math.round((offsetResult + 1) * ratio);
+    let accum = 0;
+    let count = 0;
+    for (let i = offsetBuffer; i < nextOffsetBuffer && i < buffer.length; i++) {
+      accum += buffer[i];
+      count++;
+    }
+    result[offsetResult] = count ? accum / count : 0;
+    offsetResult++;
+    offsetBuffer = nextOffsetBuffer;
+  }
+  return result;
+}
+
+/** Float32 mono samples -> 16-bit PCM WAV bytes (for on-device TTS audio). */
+export function floatPcmToWav(samples, sampleRate) {
+  const rate = Math.max(1, Math.round(sampleRate || 16000));
+  const pcm = new Int16Array(samples.length);
+  for (let i = 0; i < samples.length; i++) {
+    const v = Math.max(-1, Math.min(1, samples[i] || 0));
+    pcm[i] = v < 0 ? Math.round(v * 0x8000) : Math.round(v * 0x7fff);
+  }
+  const buf = new ArrayBuffer(44 + pcm.byteLength);
+  const bytes = new Uint8Array(buf);
+  const dv = new DataView(buf);
+  const wstr = (o, s) => {
+    for (let i = 0; i < s.length; i++) bytes[o + i] = s.charCodeAt(i);
+  };
+  wstr(0, "RIFF");
+  dv.setUint32(4, 36 + pcm.byteLength, true);
+  wstr(8, "WAVEfmt ");
+  dv.setUint32(16, 16, true);
+  dv.setUint16(20, 1, true);
+  dv.setUint16(22, 1, true);
+  dv.setUint32(24, rate, true);
+  dv.setUint32(28, rate * 2, true);
+  dv.setUint16(32, 2, true);
+  dv.setUint16(34, 16, true);
+  wstr(36, "data");
+  dv.setUint32(40, pcm.byteLength, true);
+  bytes.set(new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength), 44);
+  return bytes;
+}
+
 /**
  * Chunked speaking over an injected utterance driver, with a per-chunk
  * WATCHDOG: some platforms drop an utterance with no end/error event at
@@ -235,6 +289,7 @@ export class ChunkSpeaker {
     clearTimer = (h) => clearTimeout(h),
     msPerChar = 140,
     minChunkMs = 2_500,
+    singleChunkMaxChars = 0,
   } = {}) {
     this.createUtterance = createUtterance;
     this.speakUtterance = speakUtterance;
@@ -243,12 +298,17 @@ export class ChunkSpeaker {
     this.clearTimer = clearTimer;
     this.msPerChar = msPerChar;
     this.minChunkMs = minChunkMs;
+    this.singleChunkMaxChars = singleChunkMaxChars;
     this.token = 0;
   }
 
   speak(text, onend) {
     const token = ++this.token;
-    const chunks = splitForSpeech(text);
+    const flat = String(text ?? "").trim();
+    // Opt-in single-chunk mode (server/on-device tiers have no
+    // long-utterance cutoff): one synthesized blob for the whole text
+    // instead of a network round-trip per sentence.
+    const chunks = flat && this.singleChunkMaxChars && flat.length <= this.singleChunkMaxChars ? [flat] : splitForSpeech(text);
     let i = 0;
     let finished = false;
     let watchdog = null;
@@ -350,13 +410,33 @@ const TEXTS = {
 const YES_TOKENS = new Set(["بله", "آره", "اره", "درسته", "اوکی", "yes", "yeah", "yep", "ok", "okay", "correct", "right"]);
 const NO_TOKENS = new Set(["نه", "خیر", "no", "nope"]);
 
-/** Is this transcript just the mic hearing our own TTS? Used to ignore
- *  speaker echo while speaking, so barge-in only fires on real speech. */
+/** Is this transcript just the mic hearing our own TTS? Exact substring
+ *  first, then fuzzy token containment: SR garbles echo through the
+ *  speakers (صداتو→صدامو), and a strict includes() lets it re-enter as
+ *  dictation — the readback then re-speaks it and the loop grows the
+ *  draft every cycle (owner report 2026-12-12). */
 function isEchoOf(text, caption) {
   const heard = normalizeSpeech(text);
   const spoken = normalizeSpeech(caption || "");
   if (!heard || !spoken) return false;
-  return spoken.includes(heard) || heard.includes(spoken);
+  if (spoken.includes(heard) || heard.includes(spoken)) return true;
+  const hToks = heard.split(" ").filter(Boolean);
+  if (!hToks.length) return false;
+  const sToks = spoken.split(" ");
+  let matched = 0;
+  for (const t of hToks) {
+    if (sToks.includes(t) || sToks.some((s) => Math.abs(s.length - t.length) <= 1 && editDistance(t, s) <= 1)) matched += 1;
+  }
+  // Longer garbled echoes (far-field en: "THE LOW CAN YOU HEAR ME" for
+  // "Hello, can you hear me clearly?" = 4/6) need the looser bound.
+  return matched / hToks.length >= (hToks.length >= 4 ? 0.6 : 0.7);
+}
+
+/** Bare yes/no (≤2 tokens, all answer tokens): a person answering, never
+ *  treated as echo — even when the readback text contains the same word. */
+function isPureAnswer(text) {
+  const toks = normalizeSpeech(text).split(" ").filter(Boolean);
+  return toks.length > 0 && toks.length <= 2 && toks.every((t) => YES_TOKENS.has(t) || NO_TOKENS.has(t));
 }
 
 /** Earliest yes/no token in an utterance (confirm state only consults it). */
@@ -405,6 +485,10 @@ export class VoiceSession {
     this.pendingReply = null;
     this.speakingText = "";
     this.confirmReasks = 0;
+    this.consumedConfirm = null;
+    this.lastSpokenText = "";
+    this.lastSpokenAt = 0;
+    this.spokenHistory = [];
     this.token = 0;
     this.silenceH = null;
     this.confirmH = null;
@@ -425,9 +509,27 @@ export class VoiceSession {
     if (this.confirmH != null) this.unschedule(this.confirmH);
     this.confirmH = null;
   }
+  /** Was this exact utterance just consumed as a yes/no/command answer? */
+  #isConsumed(raw) {
+    const c = this.consumedConfirm;
+    return Boolean(c && Date.now() - c.at < 5000 && normalizeSpeech(raw) === c.norm);
+  }
+  /** Recent TTS echo (speakers -> mic -> SR)? Bare yes/no never counts:
+   *  a person answering «بله» is not the readback hearing itself.
+   *  Checks a short history (the readback text, then «ارسال شد» —
+   *  a single slot would forget the readback by the time its echo lands). */
+  #isRecentEcho(raw) {
+    if (!this.lastSpokenAt || Date.now() - this.lastSpokenAt >= 15000) return false;
+    if (isPureAnswer(raw)) return false;
+    return this.spokenHistory.some((h) => Date.now() - h.at < 15000 && isEchoOf(raw, h.text));
+  }
   #speak(text, after) {
     const token = ++this.token;
     this.speakingText = text;
+    this.lastSpokenText = text;
+    this.lastSpokenAt = Date.now();
+    this.spokenHistory.push({ text, at: this.lastSpokenAt });
+    if (this.spokenHistory.length > 4) this.spokenHistory.shift();
     this.speakCb(text, () => {
       if (token !== this.token || this.state === "off") return;
       this.speakingText = "";
@@ -646,13 +748,28 @@ export class VoiceSession {
     const after = split ? split.after.trim() : "";
 
     if (this.state === "recording" && !det) {
-      if (final) this.draft = joinSpace(this.draft, raw);
-      else this.interim = raw;
+      if (final) {
+        // A final supersedes its interim — else #finalize re-appends it
+        // («سلام تست سلام تست»). A consumed confirmation's trailing
+        // final and recent TTS echo are dropped entirely (they would
+        // otherwise be re-read and grow the loop, owner report).
+        this.draft = this.#isConsumed(raw) || this.#isRecentEcho(raw) ? this.draft : joinSpace(this.draft, raw);
+        this.interim = "";
+      } else this.interim = raw;
       this.#armSilence();
       this.#emit();
       return;
     }
     if (this.state === "recording") this.interim = raw;
+
+    // An answer/command heard in readback/confirm is CONSUMED by the
+    // state machine below. Remember it: its trailing final (SR sends
+    // interim first, final after) must not re-enter as new dictation
+    // in the speaking/recording states that follow (owner report:
+    // saying بله read back «درست شنیدم؟ بله» instead of sending).
+    if ((this.state === "readback" || this.state === "confirm") && (ans || det)) {
+      this.consumedConfirm = { norm: normalizeSpeech(raw), at: Date.now() };
+    }
 
     switch (this.state) {
       case "recording":
@@ -679,7 +796,7 @@ export class VoiceSession {
         }
         return;
       case "readback": {
-        if (isEchoOf(raw, this.speakingText)) return; // mic hearing our own TTS
+        if (!isPureAnswer(raw) && isEchoOf(raw, this.speakingText)) return; // mic hearing our own TTS (bare بله/نه still counts as the user)
         if (ans?.answer === "yes") {
           this.#stopSpeaking();
           this.#doSend();
@@ -702,6 +819,7 @@ export class VoiceSession {
         return;
       }
       case "confirm":
+        if (this.#isRecentEcho(raw)) return; // readback echo drifting in late — not an answer
         if (det?.command === "confirm" || ans?.answer === "yes") this.#doSend();
         else if (ans?.answer === "no") this.#reRecord();
         else if (det?.command === "cancel") this.#cancelFlow();
@@ -717,8 +835,11 @@ export class VoiceSession {
         return;
       case "speaking":
         // Barge-in without a wake word: any final that is not an echo of
-        // our own speech starts a fresh recording over the bot's voice.
-        if (final && !isEchoOf(raw, this.speakingText)) {
+        // our own speech starts a fresh recording over the bot's voice —
+        // except answers/commands (just consumed as confirmation; their
+        // trailing final lands here) and the consumed utterance itself.
+        // A start phrase still barges in.
+        if (final && !isEchoOf(raw, this.speakingText) && !ans && !(det && det.command !== "start") && !this.#isConsumed(raw)) {
           this.#stopSpeaking();
           this.pendingReply = null;
           this.#enterRecording(det?.command === "start" && split ? after : raw);
@@ -727,5 +848,165 @@ export class VoiceSession {
       default:
         return;
     }
+  }
+}
+
+// ---- Realtime chat mode (no confirm loop) ------------------------------
+// Owner call (2026-12-12): English-first hands-free conversation — talk,
+// the bot answers and speaks sentence-by-sentence as it streams, and
+// talking over it interrupts (barge-in) and steers. Dictation mode above
+// (readback + بله/نه confirm) stays for Persian/accuracy-critical sends;
+// this machine is the fast path: hear final -> send immediately.
+
+/** Emits newly completed sentences from a growing cumulative text
+ *  (streaming reply snapshots). Keyed per message; a new key or a
+ *  shrinking snapshot resets. flush() emits the unterminated tail. */
+export class SentenceStreamer {
+  constructor() {
+    this.key = null;
+    this.emittedUpTo = 0;
+    this.lastText = "";
+  }
+  reset(key) {
+    this.key = key;
+    this.emittedUpTo = 0;
+    this.lastText = "";
+  }
+  push(key, fullText) {
+    if (key !== this.key) this.reset(key);
+    const text = String(fullText || "");
+    if (text.length < this.emittedUpTo) this.emittedUpTo = 0;
+    this.lastText = text;
+    let boundary = -1;
+    for (let i = this.emittedUpTo; i < text.length; i++) {
+      if (".!?؟…".includes(text[i])) {
+        const next = text[i + 1];
+        if (next === undefined || /\s/.test(next)) boundary = i + 1;
+      }
+    }
+    if (boundary <= this.emittedUpTo) return [];
+    const chunk = text.slice(this.emittedUpTo, boundary).trim();
+    this.emittedUpTo = boundary;
+    return chunk ? [chunk] : [];
+  }
+  flush() {
+    const from = Math.min(this.emittedUpTo, this.lastText.length);
+    const rest = this.lastText.slice(from).trim();
+    this.emittedUpTo = this.lastText.length;
+    return rest ? [rest] : [];
+  }
+}
+
+/** Realtime conversation loop: listening -> (final) -> thinking ->
+ *  speaking reply sentences -> listening. Talking over speech stops
+ *  it and the new final steers. Echo of our own TTS is ignored. */
+export class VoiceChatSession {
+  constructor({ speak = (t, onend) => onend?.(), stopSpeak = () => {}, send = () => {}, onState = () => {}, isBusy = () => false } = {}) {
+    this.speakCb = speak;
+    this.stopSpeakCb = stopSpeak;
+    this.sendCb = send;
+    this.onStateCb = onState;
+    this.isBusy = isBusy;
+    this.state = "idle";
+    this.partial = "";
+    this.speakQueue = [];
+    this.speakingText = "";
+    this.speakingCurrent = false;
+    this.replyFinished = false;
+    this.bargedIn = false;
+    this.prevSpokenText = "";
+    this.token = 0;
+  }
+  #emit() {
+    this.onStateCb(this.state, { partial: this.partial });
+  }
+  #setState(state) {
+    this.state = state;
+    this.#emit();
+  }
+  #stopSpeaking() {
+    this.token += 1;
+    this.speakingCurrent = false;
+    this.speakingText = "";
+    this.stopSpeakCb();
+  }
+  enable() {
+    this.partial = "";
+    this.speakQueue = [];
+    this.replyFinished = false;
+    this.#setState("listening");
+  }
+  disable() {
+    this.#stopSpeaking();
+    this.speakQueue = [];
+    this.partial = "";
+    this.#setState("idle");
+  }
+  #isEcho(raw) {
+    return isEchoOf(raw, this.speakingText) || (this.prevSpokenText !== "" && isEchoOf(raw, this.prevSpokenText));
+  }
+  hearPartial(text) {
+    const raw = String(text ?? "").trim();
+    if (this.state === "idle" || !raw) return;
+    if (this.state === "speaking") {
+      if (raw.length < 3) return; // one-char hypothesis flicker is not an interruption
+      if (!isPureAnswer(raw) && this.#isEcho(raw)) return; // our own TTS coming back
+      this.#stopSpeaking();
+      this.speakQueue = [];
+      this.partial = raw;
+      this.bargedIn = true; // the bot is still mid-reply: its next final steers
+      this.#setState("listening");
+      return;
+    }
+    this.partial = raw;
+    this.#emit();
+  }
+  hearFinal(text) {
+    const raw = String(text ?? "").trim();
+    if (!raw || this.state === "idle") return;
+    if (this.state === "speaking" && !isPureAnswer(raw) && this.#isEcho(raw)) return;
+    const prev = this.state;
+    if (prev === "speaking") {
+      this.#stopSpeaking();
+      this.speakQueue = [];
+    }
+    this.partial = "";
+    this.replyFinished = false;
+    const steer = this.bargedIn || prev !== "listening" || this.isBusy();
+    this.bargedIn = false;
+    this.sendCb(raw, { steer });
+    this.#setState("thinking");
+  }
+  /** One finished sentence of the bot's reply, in stream order. */
+  speakReply(sentence) {
+    const t = String(sentence || "").trim();
+    if (!t || this.state === "idle") return false;
+    this.speakQueue.push(t);
+    this.#pump();
+    return true;
+  }
+  /** The bot's reply stream ended (turn settled). */
+  replyDone() {
+    this.replyFinished = true;
+    if ((this.state === "speaking" || this.state === "thinking") && !this.speakingCurrent && !this.speakQueue.length) this.#setState("listening");
+  }
+  #pump() {
+    if (this.state === "idle" || this.speakingCurrent) return;
+    const next = this.speakQueue.shift();
+    if (!next) {
+      if (this.state === "speaking" && this.replyFinished) this.#setState("listening");
+      return;
+    }
+    this.speakingCurrent = true;
+    this.speakingText = next;
+    if (this.state === "thinking" || this.state === "listening") this.#setState("speaking");
+    const tok = this.token;
+    this.speakCb(next, () => {
+      if (tok !== this.token || this.state === "idle") return;
+      this.speakingCurrent = false;
+      this.prevSpokenText = this.speakingText;
+      this.speakingText = "";
+      this.#pump();
+    });
   }
 }

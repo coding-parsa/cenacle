@@ -14,6 +14,8 @@ import { WorkerRunner } from "./board/worker-runner.js";
 import { ActivityLog } from "./board/activity-log.js";
 import { AuditLog } from "./board/audit-log.js";
 import { VoiceModeStore } from "./app/voice-mode.js";
+import { createEdgeTtsSpeak, createEspeakSpeak } from "./app/tts.js";
+import { createWhisperTranscribe } from "./app/stt.js";
 import { CardScheduler } from "./board/scheduler.js";
 import { BoardWatcher, wakeMessage } from "./app/board-watcher.js";
 import { publishCard } from "./board/publish.js";
@@ -94,6 +96,26 @@ audit.record({ actor: "system", type: "server_started", cwd: engine.opts.cwd, da
 // extension's before_agent_start hook — no engine restart needed.
 const voiceMode = new VoiceModeStore({ file: voiceModeFile });
 voiceMode.load();
+
+// Server-side voice for browsers with no voice in the spoken language
+// (Chrome on Linux has no fa speechSynthesis voice). Edge neural voices
+// first — synthesis happens on Microsoft's servers, this host only
+// relays the mp3 (no model, no inference load; browsers can't call Edge
+// directly, Origin 403). espeak-ng is the last resort inside the chain.
+// Both unavailable → /api/tts is 501 and the UI degrades to captions.
+const espeakTts = createEspeakSpeak();
+const edgeTts = createEdgeTtsSpeak({ binary: env.CENACLE_EDGE_TTS_BIN || "edge-tts" });
+const ttsSpeak = async (text, lang) => (await edgeTts(text, lang).catch(() => null)) || espeakTts(text, lang);
+
+// Server-side hearing for browsers with no working SpeechRecognition
+// (Firefox: none; Brave: network-dead; Safari: language rejected).
+// Browser recognition still wins whenever it works; whisper.cpp not
+// configured (CENACLE_WHISPER_MODEL unset) → /api/stt is 501.
+const sttTranscribe = createWhisperTranscribe({
+  binary: env.CENACLE_WHISPER_BIN || "whisper-cli",
+  model: env.CENACLE_WHISPER_MODEL || "",
+  threads: Number(env.CENACLE_WHISPER_THREADS || 0) || 0,
+});
 
 const compactThreshold = Number(env.CENACLE_COMPACT_THRESHOLD_TOKENS || 240_000);
 // pi keeps its queue only in memory; persist the undelivered remainder so a
@@ -275,6 +297,8 @@ const app = createHttpServer({
   scheduler,
   audit,
   voiceMode,
+  ttsSpeak,
+  sttTranscribe,
   onCardActivity: async (id) => runner.activityFor(id),
   onPublishCard: async (card, body) => {
     const repoDir = card.botId ? botStore.getBot(card.botId).path : engine.opts.cwd;

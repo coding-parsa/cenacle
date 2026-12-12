@@ -138,6 +138,103 @@ test("run endpoint reports the real disposition: blocked dep is refused, unmet d
   await server.stop();
 });
 
+test("/api/tts validates input, is 501 without a synthesizer, and streams wav when one is injected", async () => {
+  // Background (probed live 2026-12-12): Chrome on Linux has no Persian
+  // speechSynthesis voice at all (only remote non-fa voices), so the
+  // browser adapter falls back to this endpoint for a server voice.
+  const post = (url, body) =>
+    fetch(`${url}/api/tts`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const noTts = await makeServer();
+  try {
+    assert.equal((await post(noTts.url, { text: "سلام", lang: "fa" })).status, 501);
+  } finally {
+    await noTts.server.stop();
+  }
+
+  const calls = [];
+  const wav = Buffer.from("RIFF....WAVE");
+  const { server, url } = await makeServer(fakeService(), {
+    ttsSpeak: async (text, lang) => {
+      calls.push([text, lang]);
+      return { buf: wav, contentType: "audio/wav" };
+    },
+  });
+  try {
+    assert.equal((await fetch(`${url}/api/tts`)).status, 405);
+    assert.equal((await post(url, { text: "", lang: "fa" })).status, 400);
+    assert.equal((await post(url, { text: "x".repeat(2001), lang: "fa" })).status, 400);
+    assert.equal((await post(url, { text: "سلام", lang: "de" })).status, 400);
+    assert.equal((await post(url, { text: 42, lang: "fa" })).status, 400);
+    const ok = await post(url, { text: "سلام دنیا", lang: "fa" });
+    assert.equal(ok.status, 200);
+    assert.match(ok.headers.get("content-type") || "", /^audio\/wav/);
+    assert.deepEqual(Buffer.from(await ok.arrayBuffer()), wav);
+    assert.deepEqual(calls, [["سلام دنیا", "fa"]]);
+  } finally {
+    await server.stop();
+  }
+
+  const nullTts = await makeServer(fakeService(), { ttsSpeak: async () => null });
+  try {
+    assert.equal((await post(nullTts.url, { text: "سلام", lang: "fa" })).status, 501);
+  } finally {
+    await nullTts.server.stop();
+  }
+
+  const mp3 = Buffer.from("ID3....fake-mp3");
+  const mp3Server = await makeServer(fakeService(), { ttsSpeak: async () => ({ buf: mp3, contentType: "audio/mpeg" }) });
+  try {
+    const ok = await post(mp3Server.url, { text: "سلام", lang: "fa" });
+    assert.equal(ok.status, 200);
+    assert.match(ok.headers.get("content-type") || "", /^audio\/mpeg/);
+    assert.deepEqual(Buffer.from(await ok.arrayBuffer()), mp3);
+  } finally {
+    await mp3Server.server.stop();
+  }
+});
+
+test("/api/stt validates wav+lang, is 501 without a transcriber, and answers {text} when one is injected", async () => {
+  // Input fallback for browsers with no working SpeechRecognition
+  // (Firefox has none, Brave's dies network-dead, some Safaris reject
+  // the language): the client records WAV segments and posts them here.
+  const wav = Buffer.from("RIFF....WAVE");
+  const postStt = (url, body, lang = "fa", type = "audio/wav") =>
+    fetch(`${url}/api/stt?lang=${lang}`, { method: "POST", headers: { "content-type": type }, body });
+  const noStt = await makeServer();
+  try {
+    assert.equal((await postStt(noStt.url, wav)).status, 501);
+  } finally {
+    await noStt.server.stop();
+  }
+
+  const calls = [];
+  const { server, url } = await makeServer(fakeService(), {
+    sttTranscribe: async (buf, lang) => {
+      calls.push([buf.toString(), lang]);
+      return "سلام دنیا";
+    },
+  });
+  try {
+    assert.equal((await fetch(`${url}/api/stt?lang=fa`)).status, 405);
+    assert.equal((await postStt(url, wav, "de")).status, 400);
+    assert.equal((await postStt(url, wav, "fa", "application/json")).status, 400);
+    assert.equal((await postStt(url, Buffer.alloc(0))).status, 400);
+    const ok = await postStt(url, wav, "fa");
+    assert.equal(ok.status, 200);
+    assert.deepEqual(await ok.json(), { text: "سلام دنیا" });
+    assert.deepEqual(calls, [["RIFF....WAVE", "fa"]]);
+  } finally {
+    await server.stop();
+  }
+
+  const nullStt = await makeServer(fakeService(), { sttTranscribe: async () => null });
+  try {
+    assert.equal((await postStt(nullStt.url, wav)).status, 501);
+  } finally {
+    await nullStt.server.stop();
+  }
+});
+
 test("voice-mode endpoints validate and persist; prompt/bot-send carry source", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pidesk-voice-"));
   const voiceMode = new VoiceModeStore({ file: path.join(dir, "voice-mode.json") });

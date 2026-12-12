@@ -34,6 +34,26 @@ straight to recording. Talking over readback or bot speech barges in
 with fresh speech (echoes of our own TTS are ignored). Defaults:
 silence 4s (armed only once speech starts — an untouched mic waits
 quietly), confirm window 10s (timeout keeps the draft for one-tap send).
+A final result supersedes its interim (else the draft duplicates at
+silence-end: «سلام تست سلام تست», owner report 2026-12-12); the
+server/on-device output tiers speak the whole readback as ONE
+synthesized chunk (no per-sentence relay latency between the question
+and the draft); a yes/no consumed as confirmation is remembered — its
+trailing final never re-enters as new dictation («درست شنیدم؟ بله»).
+TTS echo through the speakers is rejected fuzzily (token containment,
+not exact substring — SR garbles it) in readback, confirm, and the
+following recording for 15s; a bare بله/نه is never treated as echo.
+
+## Chat mode (owner, 2026-12-12 — English-first realtime)
+
+The bar's mode toggle switches between Dictation (above) and Chat:
+no confirmation loop. sherpa-onnx English streaming ASR on-device
+hears partials/finals (endpoint ≈0.8s trailing silence); a final
+sends immediately (steer when the bot is busy); the reply is spoken
+sentence-by-sentence as it streams (SentenceStreamer); talking over
+speech stops TTS and the new final steers (barge-in, echo-filtered).
+Persian stays on the dictation path (Chrome SR is the strong fa
+engine); chat mode is English-first for every browser/device.
 
 ## Пhrases (matched in both languages regardless of UI language)
 
@@ -85,6 +105,43 @@ send/discard buttons. Spoken text is markdown-stripped (code dropped),
 capped (~1500 chars, "continued on screen"), and chunked for Chrome's
 long-utterance cutoff. Recognition auto-restarts while on (Chrome ends
 sessions); mic-permission denial stops the loop loudly in the bar.
+Dead speech service (probed live 2026-12-12): Brave defines
+`SpeechRecognition` and captures the mic fine, but every session dies
+with `network` in <1s, while Chrome on the same machine sustains
+sessions and returns results — so a `network` error is fatal in the
+adapter: one loud notice (check connection / open in Chrome) and the
+restart loop stops instead of fake-listening; toggling voice re-arms.
+Firefox still degrades via the missing-class notice. Output side,
+same shape (probed live 2026-12-12, headed Chrome): Chrome on Linux
+has NO Persian `speechSynthesis` voice (only remote non-fa Google
+voices; the wrong-language default reads Persian as ~0.5s of nothing).
+Output chain (owner, 2026-12-12: espeak fa judged unintelligible;
+then MMS ranked below Edge on quality):
+native browser voice → **server relay of Microsoft Edge neural voices**
+(`POST /api/tts` runs the edge-tts CLI server-side: DilaraNeural fa /
+AvaNeural en, synthesized on Microsoft's servers, this host only
+relays mp3 — no model, no inference load; espeak-ng is the in-chain
+last resort) → **on-device MMS-TTS** (transformers.js, lazy CDN; Meta
+MMS Persian ONNX q8 ~38MB downloaded once into the device's own cache,
+synthesized in-page, preloaded in the background) → captions + notice.
+Browser-direct Edge TTS was probed and is impossible: the service 403s
+browser websockets (it requires an Origin header the WebSocket API
+cannot forge; exact BigInt GNOS still 403s) — hence the relay.
+Browser voices still win wherever they exist (phone unchanged).
+Input side, same shape: browsers with no working recognition
+(Firefox: none; Brave: network-dead; Safari: language rejected) fall
+back to **sherpa-onnx on-device streaming ASR** (vendored WASM runtime
+under `src/web/sherpa/`, Apache-2.0; Shenava Persian streaming model
+~70MB int8 fetched once from Hugging Face into the device's cache —
+GPL-3.0 model, runtime-fetched not vendored; sherpa's own endpoint
+rules produce finals), and only if that fails to a
+silence-segmented recorder posting WAV to `POST /api/stt`
+(whisper.cpp). Owner call (2026-12-12, superseding): **no inference
+load on the VPS** — the endpoint ships unconfigured (501 in ~10ms,
+zero load) and Chrome is the supported input path on every device;
+non-Chrome browsers get the loud open-in-Chrome notice instead of a
+40s whisper timeout on a 2-core box. Configure
+`CENACLE_WHISPER_BIN`/`CENACLE_WHISPER_MODEL` to enable it anywhere.
 
 ## Acceptance checks
 

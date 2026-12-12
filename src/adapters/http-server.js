@@ -15,6 +15,7 @@ const TYPES = {
   ".svg": "image/svg+xml",
   ".png": "image/png",
   ".ico": "image/x-icon",
+  ".wasm": "application/wasm",
 };
 
 function sendJson(res, status, value) {
@@ -32,8 +33,8 @@ function methodNotAllowed(res, allowed) {
   sendJson(res, 405, { error: "method not allowed" });
 }
 
-/** Read and parse a JSON body, refusing anything over the limit. */
-function readJson(req, limit) {
+/** Read a raw body, refusing anything over the limit. */
+function readRawBody(req, limit) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
@@ -51,14 +52,20 @@ function readJson(req, limit) {
         reject(Object.assign(new Error("body too large"), { status: 413 }));
         return;
       }
-      try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"));
-      } catch {
-        reject(Object.assign(new Error("invalid json"), { status: 400 }));
-      }
+      resolve(Buffer.concat(chunks));
     });
     req.on("error", reject);
   });
+}
+
+/** Read and parse a JSON body, refusing anything over the limit. */
+async function readJson(req, limit) {
+  const buf = await readRawBody(req, limit);
+  try {
+    return JSON.parse(buf.toString("utf8") || "{}");
+  } catch {
+    throw Object.assign(new Error("invalid json"), { status: 400 });
+  }
 }
 
 /** Serve one file from webRoot; anything resolving outside it is not found. */
@@ -107,6 +114,8 @@ export function createHttpServer({
   audit = null,
   scheduler = null,
   voiceMode = null,
+  ttsSpeak = null,
+  sttTranscribe = null,
 }) {
   const clients = new Set();
 
@@ -489,6 +498,66 @@ export function createHttpServer({
         }
       }
       return methodNotAllowed(res, "GET, POST");
+    }
+    // Server voice relay (src/app/tts.js): Microsoft Edge neural voices
+    // (synthesis on Microsoft's servers, this host only relays mp3 — a
+    // browser can't call Edge directly, the required Origin header is
+    // unforgeable from JS and gets 403, probed live 2026-12-12), espeak
+    // inside the chain as last resort. One short utterance per request;
+    // the client chunks long replies itself.
+    if (pathname === "/api/tts") {
+      if (req.method !== "POST") return methodNotAllowed(res, "POST");
+      let body;
+      try {
+        body = await readJson(req, bodyLimit);
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.message });
+      }
+      const text = typeof body?.text === "string" ? body.text.trim() : "";
+      if (!text || text.length > 2000) return sendJson(res, 400, { error: "text must be 1..2000 chars" });
+      if (body?.lang !== "fa" && body?.lang !== "en") return sendJson(res, 400, { error: "lang must be fa or en" });
+      if (!ttsSpeak) return sendJson(res, 501, { error: "tts unavailable" });
+      let result;
+      try {
+        result = await ttsSpeak(text, body.lang);
+      } catch (err) {
+        return sendJson(res, 500, { error: err.message });
+      }
+      const buf = Buffer.isBuffer(result) ? result : result?.buf;
+      if (!buf?.length) return sendJson(res, 501, { error: "tts unavailable" });
+      res.writeHead(200, {
+        "content-type": result?.contentType || "audio/wav",
+        "content-length": buf.length,
+        "cache-control": "no-store",
+      });
+      return res.end(buf);
+    }
+    // Server hearing fallback (src/app/stt.js): raw 16kHz WAV body in,
+    // {text} out. The client calls this only when its browser has no
+    // working SpeechRecognition; one utterance segment per request.
+    if (pathname === "/api/stt") {
+      if (req.method !== "POST") return methodNotAllowed(res, "POST");
+      const lang = url.searchParams.get("lang");
+      if (lang !== "fa" && lang !== "en") return sendJson(res, 400, { error: "lang must be fa or en" });
+      if (!String(req.headers["content-type"] || "").includes("audio/wav")) {
+        return sendJson(res, 400, { error: "content-type must be audio/wav" });
+      }
+      if (!sttTranscribe) return sendJson(res, 501, { error: "stt unavailable" });
+      let wav;
+      try {
+        wav = await readRawBody(req, 12 * 1024 * 1024);
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.message });
+      }
+      if (!wav.length) return sendJson(res, 400, { error: "empty audio" });
+      let text;
+      try {
+        text = await sttTranscribe(wav, lang);
+      } catch (err) {
+        return sendJson(res, 500, { error: err.message });
+      }
+      if (text == null) return sendJson(res, 501, { error: "stt unavailable" });
+      return sendJson(res, 200, { text });
     }
     if (pathname === "/api/board") {
       if (req.method !== "GET") return methodNotAllowed(res, "GET");
