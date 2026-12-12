@@ -34,6 +34,70 @@ const settingsToggle = document.getElementById("settings-toggle");
 
 let pinned = true;
 
+// Calm chat: board wakes and internal director tool rows are hidden by
+// default (the traffic is machine-to-machine; the audit log keeps it all).
+// The header "details" toggle reveals them; the choice persists. Default
+// OFF — a stored value only ever turns it ON when the user asked.
+const detailsToggle = document.getElementById("details-toggle");
+const CHAT_DETAILS_KEY = "cenacle:chatDetails";
+function storedChatDetails() {
+  try {
+    return localStorage.getItem(CHAT_DETAILS_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+function applyChatDetails(on) {
+  document.body.classList.toggle("show-details", on);
+  detailsToggle?.setAttribute("aria-pressed", String(on));
+}
+applyChatDetails(storedChatDetails());
+detailsToggle?.addEventListener("click", () => {
+  const on = !document.body.classList.contains("show-details");
+  applyChatDetails(on);
+  try {
+    localStorage.setItem(CHAT_DETAILS_KEY, on ? "1" : "0");
+  } catch {}
+});
+
+// Audit drawer (sidebar, closed by default): on demand only, newest first.
+const auditShowBtn = document.getElementById("audit-show");
+const auditList = document.getElementById("audit-list");
+const auditNote = document.getElementById("audit-note");
+function auditLine(event) {
+  const when = event.ts ? new Date(event.ts).toLocaleTimeString([], { hour12: false }) : "";
+  const bits = [event.cardId, event.botId, event.to ? `${event.from || "?"}->${event.to}` : null, event.status, event.reason, event.title, event.preview, event.message, event.error]
+    .filter((v) => v != null && String(v))
+    .map((v) => String(v).replace(/\s+/g, " ").slice(0, 80));
+  return `${when} ${event.actor || "?"} ${event.type}${bits.length ? ` — ${bits.join(" · ")}` : ""}`;
+}
+auditShowBtn?.addEventListener("click", async () => {
+  if (!auditList) return;
+  auditShowBtn.disabled = true;
+  try {
+    const response = await fetch("/api/audit?limit=50");
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    auditList.replaceChildren();
+    for (const event of data.events || []) {
+      const li = el("li", null, auditLine(event));
+      li.title = JSON.stringify(event);
+      auditList.append(li);
+    }
+    if (auditNote) {
+      auditNote.hidden = !(data.events || []).length;
+      auditNote.textContent = (data.events || []).length ? "" : "No audit events recorded yet.";
+    }
+  } catch (err) {
+    if (auditNote) {
+      auditNote.hidden = false;
+      auditNote.textContent = `audit unavailable: ${err.message}`;
+    }
+  } finally {
+    auditShowBtn.disabled = false;
+  }
+});
+
 function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -58,7 +122,7 @@ function paintBlock(block) {
     return details;
   }
   if (block.kind === "tool") {
-    const details = el("details", `tool ${block.status}`);
+    const details = el("details", `tool ${block.status}${block.internal ? " internal" : ""}`);
     details.open = block.open;
     const head = el("summary", "tool-head");
     head.append(
@@ -92,7 +156,7 @@ function paint(view) {
   }
   log.replaceChildren();
   for (const message of view.messages) {
-    const row = el("article", `message ${message.role}`);
+    const row = el("article", `message ${message.role}${message.syntheticWake ? " wake" : ""}`);
     row.dataset.id = message.id;
     for (const block of message.blocks) {
       const node = paintBlock(block);
@@ -777,7 +841,7 @@ function paintBotMessages(messages) {
   }
   for (const message of list) {
     const view = messageView(message);
-    const row = el("article", `message ${view.role} bot-msg`);
+    const row = el("article", `message ${view.role} bot-msg${view.syntheticWake ? " wake" : ""}`);
     for (const block of view.blocks) {
       const node = paintBlock(block);
       if (node) row.append(node);

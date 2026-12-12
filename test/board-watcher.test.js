@@ -93,6 +93,13 @@ test("wakeMessage flattens titles and reasons onto single safe lines", () => {
   assert.ok(!msg.includes("\r"));
 });
 
+test("wakeMessage tells the director to stay silent unless the user is needed", () => {
+  const msg = wakeMessage([{ id: "t1", title: "X", status: "merged" }]);
+  assert.match(msg, /ONLY if a decision or blocker needs them/);
+  assert.match(msg, /end your turn without a message/);
+  assert.doesNotMatch(msg, /create a follow-up card, requeue, or report to the user/);
+});
+
 test("bookkeeping updates (wakeReports) do not re-trigger a wake for the same failure", async () => {
   const { board, a } = await setup();
   const watcher = new BoardWatcher({ board });

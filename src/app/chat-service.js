@@ -21,7 +21,9 @@ export class ChatService {
     onQueueChange = null,
     maxRetries = 2,
     retryDelayMs = 0,
+    onEvent = null,
   }) {
+    this.onEvent = onEvent; // audit tap (observability only)
     this.engine = engine;
     this.session = session;
     this.onQueueChange = onQueueChange;
@@ -229,6 +231,13 @@ export class ChatService {
     this.compactionPromise = (async () => {
       try {
         const result = await this.doCompact();
+        this.#audit({
+          actor: "general",
+          type: "chat_compacted",
+          source: "manual",
+          tokensBefore: result?.tokensBefore ?? null,
+          estimatedTokensAfter: result?.estimatedTokensAfter ?? null,
+        });
         // Look like a new chat: clear the display transcript (the pi
         // session itself continues in place with the summarized context).
         this.receive({ type: "session_reset" });
@@ -254,12 +263,30 @@ export class ChatService {
     return this.engine.start();
   }
 
-  async prompt(text) {
+  #audit(event) {
+    try {
+      this.onEvent?.(event);
+    } catch {
+      // a broken audit tap must never break the chat
+    }
+  }
+
+  async prompt(text, { source = "user" } = {}) {
     // Not added here: pi echoes the message when the run actually starts
     // (message_start). A queued follow-up stays only in the queue panel.
+    // `source` distinguishes the human's own prompts from synthetic ones
+    // (board-watcher wakes, queue restores) in the audit log.
+    this.#audit({
+      actor: "general",
+      type: "chat_prompt",
+      source,
+      chars: String(text).length,
+      preview: String(text).slice(0, 200),
+    });
     try {
       return await this.engine.prompt(text);
     } catch (err) {
+      this.#audit({ actor: "general", type: "chat_error", source, message: err.message });
       this.receive({ type: "engine_error", message: err.message });
       throw new PromptRejected(err.message, { cause: err });
     }
@@ -303,6 +330,7 @@ export class ChatService {
       level: "warning",
       text: `restored ${steering.length + followUp.length} queued message(s) after restart`,
     });
+    this.#audit({ actor: "general", type: "chat_restored", count: steering.length + followUp.length });
   }
 
   /** Paged session list ({sessions, total}); limit 0 = all. Default page: newest 25. */
@@ -330,6 +358,7 @@ export class ChatService {
     if (result && result.cancelled) return { cancelled: true };
     this.pendingSteers = [];
     this.receive({ type: "session_reset" });
+    this.#audit({ actor: "general", type: "chat_session_switched", file: String(file) });
     try {
       for (const event of await this.engine.history()) this.receive(event);
     } catch {
@@ -345,6 +374,7 @@ export class ChatService {
     if (result && result.cancelled) return { cancelled: true };
     this.pendingSteers = [];
     this.receive({ type: "session_reset" });
+    this.#audit({ actor: "general", type: "chat_session_new" });
     return { cancelled: false };
   }
 

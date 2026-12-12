@@ -27,3 +27,14 @@ directors. The user never needs to know git exists.
   e.g. opencode-go 400s) get a plain-language notice next to the raw
   error; bounded-retry re-sends render as muted retry lines, never as
   fresh user bubbles (2026-12-12, from a prod incident).
+- Everything is recorded in one audit trail (`<data>/audit/`, rotated
+  JSONL: board/scheduler/worker/red-team/merge/chat/bot/wake events),
+  readable on demand by the user (sidebar drawer, `GET /api/audit`) and
+  by agents (`audit_recent`/`audit_search`); it is observability only —
+  no decision reads it. Writes are best-effort and can never break the
+  action recorded (2026-12-12).
+- Chat is calm by default: board-wake messages and internal director
+  tool rows are hidden behind a persisted `details` toggle (default
+  off), and the director/bot reporting contract is: speak to the user
+  only for a decision, a blocker, or finished work — briefly, never
+  narrating tool traffic or pasting reports (2026-12-12).

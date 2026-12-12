@@ -18,7 +18,7 @@ export function wakeMessage(cards) {
   const lines = cards.map(
     (c) => `${c.id} "${oneLine(c.title)}" is now ${c.status}${c.failReason ? `: ${oneLine(c.failReason)}` : ""}`,
   );
-  return `[board update]\n${lines.join("\n")}\nDecide the next step: continue the plan, create a follow-up card, requeue, or report to the user. Do not retry a failed card more than once without new information.`;
+  return `[board update]\n${lines.join("\n")}\nDecide the next step: continue the plan, create a follow-up card, or requeue. Report to the user ONLY if a decision or blocker needs them, or work they asked for has finished — briefly, per your reporting contract; otherwise act silently and end your turn without a message. Do not retry a failed card more than once without new information.`;
 }
 
 export class BoardWatcher {

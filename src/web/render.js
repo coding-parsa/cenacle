@@ -100,6 +100,21 @@ export function statusView(status) {
   return { id: status, label, tone: status };
 }
 
+/** Harness-internal director tools: their rows are traffic between the
+ *  director and the board/bots, not conversation — clean chat hides them
+ *  (failed ones stay visible; see style.css). */
+export function isInternalTool(name) {
+  return /^(board_|bot_|docs_|self_|audit_)/.test(String(name || ""));
+}
+
+/** Board-watcher wakes arrive as synthetic user messages ("[board update]
+ *  … t1 … is now merged"). They are director↔board traffic, not things the
+ *  human said — clean chat hides them; the details toggle reveals them. */
+export function isBoardWakeText(text) {
+  const t = String(text ?? "");
+  return t.startsWith("[board update]") && /\bis now (merged|failed|blocked)\b/.test(t);
+}
+
 /** One line that says what a tool call actually did. */
 export function toolSummary(name, args = {}) {
   const value = args && typeof args === "object" ? args : {};
@@ -135,6 +150,7 @@ export function blockView(block, now = Date.now(), role = null) {
     return {
       kind: "tool",
       name: block.name,
+      internal: isInternalTool(block.name),
       summary: toolSummary(block.name, block.args),
       status: block.status,
       statusLabel,
@@ -147,10 +163,16 @@ export function blockView(block, now = Date.now(), role = null) {
 }
 
 export function messageView(message, now = Date.now()) {
+  const blocks = message.blocks || [];
   return {
     id: message.id,
     role: message.role,
-    blocks: (message.blocks || []).map((block) => blockView(block, now, message.role)),
+    syntheticWake:
+      message.role === "user" &&
+      blocks.length === 1 &&
+      blocks[0].kind === "text" &&
+      isBoardWakeText(blocks[0].text),
+    blocks: blocks.map((block) => blockView(block, now, message.role)),
   };
 }
 

@@ -42,11 +42,20 @@ export const scopesOverlap = (a, b) => {
 };
 
 export class BoardStore {
-  constructor({ file, now = Date.now }) {
+  constructor({ file, now = Date.now, onEvent = null }) {
     this.file = file;
     this.now = now;
     this.cards = [];
     this.loaded = false;
+    this.onEvent = onEvent; // audit tap: observability only, never affects behavior
+  }
+
+  #audit(event) {
+    try {
+      this.onEvent?.(event);
+    } catch {
+      // a broken audit tap must never break the board
+    }
   }
 
   async load() {
@@ -214,6 +223,17 @@ export class BoardStore {
       throw err;
     }
     this.save();
+    this.#audit({
+      actor: "board",
+      type: "card_created",
+      cardId: card.id,
+      botId: card.botId,
+      tier: card.tier,
+      title: card.title,
+      deps: card.deps,
+      scope: card.scope,
+      deliverable: card.deliverable,
+    });
     return structuredClone(card);
   }
 
@@ -231,6 +251,7 @@ export class BoardStore {
     this.cards = [];
     this.save({ merge: false });
     this.loaded = true;
+    this.#audit({ actor: "board", type: "board_reset" });
   }
 
   async setStatus(id, status, fields = {}) {
@@ -241,10 +262,20 @@ export class BoardStore {
     if (!allowed.includes(status)) {
       throw new BoardError(`illegal transition for ${id}: ${card.status} -> ${status}`);
     }
+    const from = card.status;
     card.status = status;
     Object.assign(card, fields);
     card.updatedAt = this.now();
     this.save();
+    this.#audit({
+      actor: "board",
+      type: "card_status",
+      cardId: id,
+      botId: card.botId || null,
+      from,
+      to: status,
+      failReason: fields.failReason || null,
+    });
     return structuredClone(card);
   }
 
@@ -256,21 +287,38 @@ export class BoardStore {
   async sweepRunning(reason) {
     await this.refresh();
     const swept = [];
+    const blocked = [];
+    const transitions = [];
     for (const card of this.cards) {
       if (card.status !== "running" && card.status !== "review") continue;
+      const from = card.status;
       const resumes = (card.resumes || 0) + 1;
       card.resumes = resumes;
       if (resumes > 3) {
         card.status = "blocked";
         card.failReason = `${reason} ${resumes} times — restart-loop guard`;
+        blocked.push(card.id);
       } else {
         card.status = "queued";
         card.failReason = "";
       }
       card.updatedAt = this.now();
       swept.push(card.id);
+      transitions.push({
+        actor: "board",
+        type: "card_status",
+        cardId: card.id,
+        botId: card.botId || null,
+        from,
+        to: card.status,
+        failReason: card.failReason || null,
+      });
     }
     if (swept.length) this.save();
+    for (const event of transitions) this.#audit(event);
+    if (swept.length) {
+      this.#audit({ actor: "board", type: "board_swept", cardIds: swept, blockedIds: blocked, reason });
+    }
     return swept;
   }
 

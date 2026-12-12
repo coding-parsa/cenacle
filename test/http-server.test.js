@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { createHttpServer } from "../src/adapters/http-server.js";
 import { PromptRejected } from "../src/app/chat-service.js";
+import { AuditLog } from "../src/board/audit-log.js";
 
 function fakeService() {
   const subs = new Set();
@@ -89,6 +90,34 @@ async function makeServer(service = fakeService(), options = {}) {
   await server.start();
   return { server, service, url: server.url };
 }
+
+test("audit endpoint serves newest-first events with filters; bad params are 400", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pidesk-audit-"));
+  const audit = new AuditLog({ dir });
+  await audit.record({ actor: "board", type: "card_created", cardId: "t1", title: "One" });
+  await audit.record({ actor: "scheduler", type: "card_started", cardId: "t1" });
+  await audit.record({ actor: "board", type: "card_created", cardId: "t2", title: "Two" });
+  const { server, url } = await makeServer(fakeService(), { audit });
+  const all = await (await fetch(`${url}/api/audit`)).json();
+  assert.deepEqual(all.events.map((e) => e.type), ["card_created", "card_started", "card_created"]);
+  const filtered = await (await fetch(`${url}/api/audit?cardId=t1`)).json();
+  assert.deepEqual(filtered.events.map((e) => e.type), ["card_started", "card_created"]);
+  const byActor = await (await fetch(`${url}/api/audit?actor=scheduler`)).json();
+  assert.deepEqual(byActor.events.map((e) => e.cardId), ["t1"]);
+  for (const bad of ["limit=abc", "limit=0", "limit=201", "since=not-a-date"]) {
+    const res = await fetch(`${url}/api/audit?${bad}`);
+    assert.equal(res.status, 400, bad);
+  }
+  await server.stop();
+});
+
+test("audit endpoint without a wired log answers empty, not an error", async () => {
+  const { server, url } = await makeServer();
+  const res = await fetch(`${url}/api/audit`);
+  assert.equal(res.status, 200);
+  assert.deepEqual((await res.json()).events, []);
+  await server.stop();
+});
 
 test("health and state answer json", async () => {
   const { server, url } = await makeServer();

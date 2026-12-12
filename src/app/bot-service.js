@@ -78,7 +78,8 @@ export class BotService {
    * @param {{store: import("../bots/bot-store.js").BotStore, allowedRoots: string[],
    *   sessionRoot: string, engineFactory: (opts: object) => object, timeoutMs?: number}} opts
    */
-  constructor({ store, allowedRoots, sessionRoot, engineFactory, timeoutMs = 10 * 60_000, general = null, historyTimeoutMs = 15_000, catalog = null }) {
+  constructor({ store, allowedRoots, sessionRoot, engineFactory, timeoutMs = 10 * 60_000, general = null, historyTimeoutMs = 15_000, catalog = null, onEvent = null }) {
+    this.onEvent = onEvent; // audit tap (observability only)
     this.store = store;
     this.allowedRoots = allowedRoots.map((r) => path.resolve(r));
     this.sessionRoot = sessionRoot;
@@ -107,6 +108,14 @@ export class BotService {
 
   listGeneral() {
     return this.general ? { ...this.general } : null;
+  }
+
+  #audit(event) {
+    try {
+      this.onEvent?.(event);
+    } catch {
+      // a broken audit tap must never break bot chats
+    }
   }
 
   assertNotGeneral(idOrName) {
@@ -237,6 +246,7 @@ export class BotService {
       }
       await engine.start().catch(() => {});
       const result = await engine.switchSession(file); // validates the file stays inside the bot's session dir
+      this.#audit({ actor: "bot", type: "bot_session_switched", botId: bot.id, botName: bot.name, cancelled: !!result?.cancelled });
       const wrapper = this.sessionFor(bot);
       if (result?.cancelled) {
         // pi stayed on the current session: keep its transcript as-is.
@@ -273,6 +283,14 @@ export class BotService {
       await engine.start().catch(() => {});
       try {
         const result = await engine.compact();
+        this.#audit({
+          actor: "bot",
+          type: "bot_compacted",
+          botId: bot.id,
+          botName: bot.name,
+          tokensBefore: result?.tokensBefore ?? null,
+          estimatedTokensAfter: result?.estimatedTokensAfter ?? null,
+        });
         wrapper.chat.apply({ type: "session_reset" }); // look like a new chat…
         wrapper.chat.apply({
           type: "notice",
@@ -330,11 +348,12 @@ export class BotService {
     const effectiveIdentity =
       identity && String(identity).trim()
         ? String(identity)
-        : `You are ${name}, the director of ${resolved}. You plan work in this repo into board cards (they run in this repo by default), run them with the board tools, and report results honestly. You never edit files yourself — workers do. If a card fails, report it; do not retry the same card more than once. If the user asks about errors in this chat, check self_ui_snapshot first and answer from what it shows.`;
+        : `You are ${name}, the director of ${resolved}. You plan work in this repo into board cards (they run in this repo by default), run them with the board tools, and report results honestly. You never edit files yourself — workers do. If a card fails, report it; do not retry the same card more than once. If the user asks about errors in this chat, check self_ui_snapshot first and answer from what it shows. REPORTING: your chat text is the user's window (the board sidebar already shows card states) — speak to the user ONLY for a decision they must make, a blocker needing them, or work they asked for finishing/hitting a real risk; keep it to 1-3 short lines, never narrate tool calls, never paste card reports verbatim (summarize in at most 5 bullets and name the card). Routine board updates are handled silently: end the turn with NO message when nothing needs the user.`;
     const root = await this.repoRootFor({ path: resolved });
     const bot = await this.store.createBot({ name, path: resolved, identity: effectiveIdentity, root });
     try {
       const prepared = await prepareRepo(resolved, bot.name);
+      this.#audit({ actor: "bot", type: "bot_created", botId: bot.id, botName: bot.name, path: resolved, root: root || null });
       return { ...bot, ...prepared };
     } catch (err) {
       // registration without a usable repo would strand the bot; roll it back
@@ -441,14 +460,17 @@ export class BotService {
     this.assertNotGeneral(idOrName);
     const bot = this.store.getBot(idOrName);
     const live = this.engines.get(bot.id);
+    let selection;
     if (live && typeof live.setModel === "function") {
       await live.start().catch(() => {});
-      const selection = await live.setModel(provider, modelId);
+      selection = await live.setModel(provider, modelId);
       await this.store.setSelection(bot.id, { provider, modelId });
-      return selection;
+    } else {
+      await this.store.setSelection(bot.id, { provider, modelId });
+      selection = this.storedSelection(this.store.getBot(bot.id));
     }
-    await this.store.setSelection(bot.id, { provider, modelId });
-    return this.storedSelection(this.store.getBot(bot.id));
+    this.#audit({ actor: "bot", type: "bot_model_changed", botId: bot.id, botName: bot.name, provider, modelId });
+    return selection;
   }
 
   /** Persist + (when the engine is live) apply a thinking choice. */
@@ -456,14 +478,17 @@ export class BotService {
     this.assertNotGeneral(idOrName);
     const bot = this.store.getBot(idOrName);
     const live = this.engines.get(bot.id);
+    let selection;
     if (live && typeof live.setThinkingLevel === "function") {
       await live.start().catch(() => {});
-      const selection = await live.setThinkingLevel(level);
+      selection = await live.setThinkingLevel(level);
       await this.store.setSelection(bot.id, { thinkingLevel: level });
-      return selection;
+    } else {
+      await this.store.setSelection(bot.id, { thinkingLevel: level });
+      selection = this.storedSelection(this.store.getBot(bot.id));
     }
-    await this.store.setSelection(bot.id, { thinkingLevel: level });
-    return this.storedSelection(this.store.getBot(bot.id));
+    this.#audit({ actor: "bot", type: "bot_thinking_changed", botId: bot.id, botName: bot.name, thinkingLevel: level });
+    return selection;
   }
 
   async send(idOrName, message) {
@@ -496,7 +521,19 @@ export class BotService {
       });
       await engine.prompt(String(message));
       await Promise.race([settled, timedOut]);
+      this.#audit({
+        actor: "bot",
+        type: "bot_message_sent",
+        botId: bot.id,
+        botName: bot.name,
+        chars: String(message).length,
+        preview: String(message).slice(0, 200),
+        replyChars: lastText.length,
+      });
       return lastText.slice(0, 8000);
+    } catch (err) {
+      this.#audit({ actor: "bot", type: "bot_message_failed", botId: bot.id, botName: bot.name, chars: String(message).length, error: err.message });
+      throw err;
     } finally {
       off();
       if (timer) clearTimeout(timer);

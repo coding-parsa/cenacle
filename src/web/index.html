@@ -15,6 +15,7 @@
           <button id="board-toggle" type="button" aria-expanded="false" aria-controls="board">board<span id="board-badge" class="board-badge" hidden></span></button>
           <span id="stats" class="stats"></span>
           <button id="settings-toggle" type="button" aria-expanded="false" aria-controls="settings">settings</button>
+          <button id="details-toggle" type="button" aria-pressed="false" title="Show director tool traffic and board updates in chat (hidden by default; everything is always in the audit log)">details</button>
           <button id="new-session" type="button" title="Compact this conversation in place (summarize and continue — not a fresh start)">new</button>
           <button id="clear-queue" type="button" hidden>clear queue</button>
           <button id="stop" type="button" hidden>stop</button>
@@ -93,6 +94,13 @@
         </div>
         <h2 class="sessions-heading">Bots</h2>
         <ul id="bot-list"></ul>
+        <details id="audit-drawer" class="audit-drawer">
+          <summary>Audit log</summary>
+          <p class="hint">Everything the harness did, newest first — for debugging. Closed by default.</p>
+          <button id="audit-show" type="button">show recent</button>
+          <p id="audit-note" class="hint" hidden></p>
+          <ul id="audit-list" class="audit-list"></ul>
+        </details>
       </aside>
     </div>
     <div id="card-activity" class="scrim" hidden>

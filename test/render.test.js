@@ -1,12 +1,66 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { blockView, boardView, comboView, escapeHtml, filterModels, fmtElapsed, fmtTokens, mdHtml, messageView, modelChoices, moveIndex, partitionCards, queueView, statsView, statusView, thinkingOptions, toolSummary, viewModel } from "../src/web/render.js";
+import fs from "node:fs";
+import { blockView, boardView, comboView, escapeHtml, filterModels, fmtElapsed, fmtTokens, isBoardWakeText, isInternalTool, mdHtml, messageView, modelChoices, moveIndex, partitionCards, queueView, statsView, statusView, thinkingOptions, toolSummary, viewModel } from "../src/web/render.js";
 
 test("fmtTokens compacts big counts", () => {
   assert.equal(fmtTokens(950), "950");
   assert.equal(fmtTokens(182000), "182k");
   assert.equal(fmtTokens(1500000), "1.5M");
   assert.equal(fmtTokens(null), "—");
+});
+
+const WAKE_TEXT = `[board update]\nt1 "Fix login" is now merged\nDecide the next step`;
+
+test("isBoardWakeText recognizes synthetic board wakes, not lookalike user text", () => {
+  assert.equal(isBoardWakeText(WAKE_TEXT), true);
+  assert.equal(isBoardWakeText("[board update] hello, what does this mean?"), false);
+  assert.equal(isBoardWakeText("please fix the login bug"), false);
+  assert.equal(isBoardWakeText(""), false);
+  assert.equal(isBoardWakeText(null), false);
+});
+
+test("messageView flags a lone board-wake user message as syntheticWake only", () => {
+  const wake = messageView({ id: "m1", role: "user", blocks: [{ kind: "text", text: WAKE_TEXT }] });
+  assert.equal(wake.syntheticWake, true);
+  const human = messageView({ id: "m2", role: "user", blocks: [{ kind: "text", text: "hello" }] });
+  assert.equal(human.syntheticWake, false);
+  const assistant = messageView({ id: "m3", role: "assistant", blocks: [{ kind: "text", text: WAKE_TEXT }] });
+  assert.equal(assistant.syntheticWake, false);
+  const mixed = messageView({
+    id: "m4",
+    role: "user",
+    blocks: [{ kind: "text", text: WAKE_TEXT }, { kind: "text", text: "and this too" }],
+  });
+  assert.equal(mixed.syntheticWake, false);
+});
+
+test("blockView marks harness-internal tools so clean mode can hide their rows", () => {
+  for (const name of ["board_create_card", "board_run_many", "bot_send", "bot_list", "docs_read", "self_status", "audit_recent", "audit_search"]) {
+    assert.equal(isInternalTool(name), true, name);
+  }
+  for (const name of ["bash", "read", "edit", "write", ""]) {
+    assert.equal(isInternalTool(name), false, name);
+  }
+  const view = blockView({ kind: "tool", name: "board_list_cards", args: {}, status: "ok", output: "t1" });
+  assert.equal(view.internal, true);
+  const bash = blockView({ kind: "tool", name: "bash", args: { command: "ls" }, status: "ok", output: "" });
+  assert.equal(bash.internal, false);
+});
+
+test("calm-chat wiring: details toggle, wake/internal hiding, audit drawer present", () => {
+  const read = (p) => fs.readFileSync(new URL(`../src/web/${p}`, import.meta.url), "utf8");
+  const html = read("index.html");
+  const app = read("app.js");
+  const css = read("style.css");
+  assert.match(html, /id="details-toggle"/);
+  assert.match(html, /id="audit-drawer"/);
+  assert.match(html, /id="audit-show"/);
+  assert.match(app, /cenacle:chatDetails/);
+  assert.match(app, /show-details/);
+  assert.match(app, /\/api\/audit\?limit=50/);
+  assert.match(css, /body:not\(.show-details\) \.message\.wake/);
+  assert.match(css, /\.tool\.internal:not\(\.error\)/);
 });
 
 test("stats view labels context, percent and cost, and flags over-threshold", () => {

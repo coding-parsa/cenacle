@@ -17,6 +17,16 @@ test("the general director's prompt calls section bots directors of their board 
   assert.match(main, /never tell the user that bots have no board/);
 });
 
+test("director and bot prompts carry the calm reporting contract", () => {
+  const main = fs.readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
+  assert.match(main, /REPORTING TO THE USER/);
+  assert.match(main, /NEVER narrate tool traffic/);
+  assert.match(main, /end the turn with NO message/);
+  const botService = fs.readFileSync(new URL("../src/app/bot-service.js", import.meta.url), "utf8");
+  assert.match(botService, /REPORTING:/);
+  assert.match(botService, /never narrate tool calls/);
+});
+
 function tempRoot() {
   return fs.mkdtempSync(path.join(os.tmpdir(), "bot-root-"));
 }

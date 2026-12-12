@@ -25,7 +25,7 @@ function defaultAvailableBytes() {
 }
 
 export class CardScheduler {
-  constructor({ board, runner, maxParallel, perWorkerBytes = DEFAULT_PER_WORKER_BYTES, availableBytes } = {}) {
+  constructor({ board, runner, maxParallel, perWorkerBytes = DEFAULT_PER_WORKER_BYTES, availableBytes, onEvent = null } = {}) {
     this.board = board;
     this.runner = runner;
     this.maxParallel = Number.isFinite(maxParallel) && maxParallel > 0 ? Math.floor(maxParallel) : Infinity;
@@ -34,6 +34,16 @@ export class CardScheduler {
     this.desired = new Set(); // card ids the caller asked to run
     this.running = new Map(); // card id -> card snapshot currently executing
     this.pending = new Map(); // id -> { promise, settle }
+    this.onEvent = onEvent; // audit tap (observability only)
+    this.deferReasons = new Map(); // card id -> last defer reason already recorded
+  }
+
+  #audit(event) {
+    try {
+      this.onEvent?.(event);
+    } catch {
+      // a broken audit tap must never break scheduling
+    }
   }
 
   get activeCount() {
@@ -96,6 +106,8 @@ export class CardScheduler {
           const entry = this.pending.get(id);
           this.pending.delete(id);
           this.desired.delete(id);
+          this.deferReasons.delete(id);
+          this.#audit({ actor: "scheduler", type: "card_settled", cardId: id, botId: null, status: "failed", reason: "card not found" });
           if (entry) entry.settle({ status: "failed", reason: "card not found" });
           settledAny = true;
           continue;
@@ -106,6 +118,8 @@ export class CardScheduler {
           const entry = this.pending.get(id);
           this.pending.delete(id);
           this.desired.delete(id);
+          this.deferReasons.delete(id);
+          this.#audit({ actor: "scheduler", type: "card_settled", cardId: id, botId: card.botId || null, status: card.status, reason: card.failReason || null });
           if (entry) entry.settle({ status: card.status });
           settledAny = true;
           continue;
@@ -119,6 +133,8 @@ export class CardScheduler {
           const entry = this.pending.get(id);
           this.pending.delete(id);
           this.desired.delete(id);
+          this.deferReasons.delete(id);
+          this.#audit({ actor: "scheduler", type: "card_settled", cardId: id, botId: card.botId || null, status: "blocked", reason: "deps unmet" });
           if (entry) entry.settle({ status: "blocked", reason: "deps unmet" });
           settledAny = true;
         }
@@ -128,9 +144,11 @@ export class CardScheduler {
       const next = this.board
         .nextRunnable()
         .find((c) => !this.running.has(c.id) && !this.overlapsRunning(c));
-      if (!next) return;
+      if (!next) break;
       const id = next.id;
       this.running.set(id, next);
+      this.deferReasons.delete(id);
+      this.#audit({ actor: "scheduler", type: "card_started", cardId: id, botId: next.botId || null, tier: next.tier || null });
       (async () => {
         let result;
         try {
@@ -142,10 +160,39 @@ export class CardScheduler {
           this.pending.delete(id);
           this.desired.delete(id);
           this.running.delete(id);
+          this.#audit({ actor: "scheduler", type: "card_settled", cardId: id, botId: next.botId || null, status: result.status, reason: result.reason || null });
           if (entry) entry.settle(result);
           this.pump();
         }
       })();
+    }
+    this.#noteDeferrals();
+  }
+
+  /** Record WHY a desired card is waiting — once per defer episode (the
+   *  reason changing or the card starting re-arms it), never per pump. */
+  #noteDeferrals() {
+    for (const id of this.desired) {
+      if (this.running.has(id)) continue;
+      let card;
+      try {
+        card = this.board.getCard(id);
+      } catch {
+        continue;
+      }
+      if (card.status !== "queued") continue;
+      const byId = new Map(this.board.listCards().map((c) => [c.id, c]));
+      let reason = null;
+      if ((card.deps || []).some((dep) => byId.get(dep)?.status !== "merged")) reason = "deps";
+      else if (this.overlapsRunning(card)) reason = "scope";
+      else if (!this.canAdmit()) reason = "memory";
+      if (!reason) {
+        this.deferReasons.delete(id);
+        continue;
+      }
+      if (this.deferReasons.get(id) === reason) continue;
+      this.deferReasons.set(id, reason);
+      this.#audit({ actor: "scheduler", type: "card_deferred", cardId: id, botId: card.botId || null, reason });
     }
   }
 }

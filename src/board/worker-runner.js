@@ -95,8 +95,9 @@ export class WorkerRunner {
   constructor({
     board, repoDir, engineFactory, workRoot, testCommand = null, timeoutMs = 15 * 60_000,
     redTeam = false, reviewBudgetMs = 30 * 60_000, resolveRepoDir = null,
-    publishMode = null, publishRemote = "origin", budgetPollMs = 2000, activityLog = null,
+    publishMode = null, publishRemote = "origin", budgetPollMs = 2000, activityLog = null, onEvent = null,
   }) {
+    this.onEvent = onEvent; // audit tap (observability only)
     this.board = board;
     this.repoDir = repoDir;
     this.engineFactory = engineFactory;
@@ -119,6 +120,14 @@ export class WorkerRunner {
     this.cardActivity = new Map(); // cardId -> {turns, tools, sessions, lastAt} (worker sessions)
     this.cardModels = new Map(); // cardId -> ["provider/model", ...] in order of first use per stretch
     this.cardWriteChains = new Map(); // per-card serialized activity+models writes
+  }
+
+  #audit(event) {
+    try {
+      this.onEvent?.(event);
+    } catch {
+      // a broken audit tap must never break a run
+    }
   }
 
   /** Full replayable transcript for one card: {cardId, turns, tools, sessions}. */
@@ -373,6 +382,16 @@ export class WorkerRunner {
         reviewKeys: decision.blockingKeys,
         reviewFindings: deduped,
       });
+      this.#audit({
+        actor: "redteam",
+        type: "redteam_round",
+        cardId: card.id,
+        botId: card.botId || null,
+        round,
+        findings: deduped.length,
+        blocking: decision.blockingKeys?.length || 0,
+        action: decision.action,
+      });
       if (decision.action === "pass") return { ok: true, findings: deduped, usage };
       if (decision.action === "escalate") return { ok: false, reason: decision.reason, findings: deduped, usage };
       const blocking = deduped.filter((f) => decision.blockingKeys.includes(f.key));
@@ -426,6 +445,16 @@ export class WorkerRunner {
     // Claim the card first: setup failures below must land as "failed",
     // not as an exception escaping runCard with the card stuck queued.
     await this.board.setStatus(id, "running", { branch, baseSha, worktree });
+    this.#audit({
+      actor: "runner",
+      type: "worker_run_started",
+      cardId: id,
+      botId: card.botId || null,
+      tier: card.tier,
+      branch,
+      worktree,
+      resumed: Boolean(card.branch), // a resumed card already carried a branch
+    });
 
     try {
       try {
@@ -471,6 +500,18 @@ export class WorkerRunner {
         budget: this.budgetOf(card),
       });
       if (workerStats) await this.board.updateCard(id, { usage: workerStats }).catch(() => {});
+      {
+        const act = this.cardActivity.get(id);
+        this.#audit({
+          actor: "runner",
+          type: "worker_finished",
+          cardId: id,
+          botId: card.botId || null,
+          turns: act?.turns || 0,
+          tools: act?.tools || 0,
+          models: [...(this.cardModels.get(id) || [])],
+        });
+      }
 
       const dirty = await git(worktree, ["status", "--porcelain"]);
       if (dirty) {
@@ -500,6 +541,7 @@ export class WorkerRunner {
       }
       if (reportDeliverable) {
         // The deliverable is the worker's report itself; nothing to merge.
+        this.#audit({ actor: "runner", type: "merge_result", cardId: id, botId: card.botId || null, status: "merged", via: "report" });
         await this.board.setStatus(id, "review", { report });
         await this.board.setStatus(id, "merged", { report });
         await git(repoDir, ["branch", "-D", branch]).catch(() => {});
@@ -507,6 +549,16 @@ export class WorkerRunner {
       }
 
       const merge = await this.trainFor(card, repoDir).attemptMerge({ branch, scope: card.scope, title: card.title });
+      this.#audit({
+        actor: "runner",
+        type: "merge_result",
+        cardId: id,
+        botId: card.botId || null,
+        status: merge.status,
+        mergeCommit: merge.mergeCommit || null,
+        conflicted: merge.conflictedFiles?.length || 0,
+        outOfScope: merge.outOfScope?.length || 0,
+      });
       if (merge.status === "merged") {
         await this.board.setStatus(id, "review", { report });
         await this.board.setStatus(id, "merged", { report });
@@ -648,6 +700,14 @@ export class WorkerRunner {
       botId: card.botId || null, // the escalation belongs to the same bot's repo/section
     });
     await this.board.setStatus(card.id, "blocked", { failReason: detail });
+    this.#audit({
+      actor: "runner",
+      type: "card_escalated",
+      cardId: card.id,
+      escalationId: escalation.id,
+      escType: type,
+      botId: card.botId || null,
+    });
     return escalation;
   }
 
@@ -673,6 +733,7 @@ export class WorkerRunner {
       title: `${card.id}: ${card.title}`,
     });
     await this.board.updateCard(card.id, { publish: result }).catch(() => {});
+    this.#audit({ actor: "runner", type: "publish_result", cardId: card.id, botId: card.botId || null, mode: this.publishMode, result });
     return result;
   }
 

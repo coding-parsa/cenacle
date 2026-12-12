@@ -33,6 +33,50 @@ test("board tools are registered with the expected names", () => {
   }
 });
 
+test("audit tools are registered", () => {
+  const { tools } = setup(async () => jsonResponse(200, { events: [] }));
+  assert.ok(tools.has("audit_recent"), "missing audit_recent");
+  assert.ok(tools.has("audit_search"), "missing audit_search");
+});
+
+test("audit_recent formats the newest events as one line each", async () => {
+  const calls = [];
+  const { tools } = setup(async (url) => {
+    calls.push(String(url));
+    return jsonResponse(200, {
+      events: [
+        { ts: 1700000000000, actor: "scheduler", type: "card_started", cardId: "t1" },
+        { ts: 1699999999000, actor: "board", type: "card_created", cardId: "t1", title: "Fix login" },
+      ],
+    });
+  });
+  const text = textOf(await tools.get("audit_recent").execute("c1", { limit: 5 }));
+  assert.match(calls[0], /\/api\/audit\?limit=5$/);
+  assert.match(text, /card_started/);
+  assert.match(text, /t1/);
+  assert.ok(text.indexOf("card_started") < text.indexOf("card_created"), "newest first");
+});
+
+test("audit_search builds encoded filters and clamps the limit", async () => {
+  const calls = [];
+  const { tools } = setup(async (url) => {
+    calls.push(String(url));
+    return jsonResponse(200, { events: [] });
+  });
+  const text = textOf(await tools.get("audit_search").execute("c1", { q: "login bug", cardId: "t1", limit: 9999 }));
+  assert.match(calls[0], /q=login\+bug/);
+  assert.match(calls[0], /cardId=t1/);
+  assert.match(calls[0], /limit=200/);
+  assert.match(text, /no audit events/i);
+});
+
+test("audit tools degrade to an error result when the API is down", async () => {
+  const { tools } = setup(async () => {
+    throw new Error("ECONNREFUSED");
+  });
+  assert.match(textOf(await tools.get("audit_recent").execute("c1", {})), /unavailable|ECONNREFUSED/);
+});
+
 test("create_card posts to the board API and returns the card id", async () => {
   const calls = [];
   const { tools } = setup(async (url, init) => {

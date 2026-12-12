@@ -104,6 +104,7 @@ export function createHttpServer({
   onCardActivity = null,
   onSessionReset = null,
   getBaseSha = async () => null,
+  audit = null,
 }) {
   const clients = new Set();
 
@@ -426,6 +427,37 @@ export function createHttpServer({
         return sendJson(res, 200, { ok: true, cancelled: !!result.cancelled });
       } catch (err) {
         return sendJson(res, /busy/.test(err.message) ? 409 : 400, { error: err.message });
+      }
+    }
+    // The audit trail: newest events first, optionally filtered. Read-only
+    // observability — the UI drawer and the director's audit tools use it.
+    if (pathname === "/api/audit") {
+      if (req.method !== "GET") return methodNotAllowed(res, "GET");
+      const rawLimit = url.searchParams.get("limit");
+      let limit = 50;
+      if (rawLimit !== null) {
+        if (!/^\d+$/.test(rawLimit)) return sendJson(res, 400, { error: "limit must be an integer between 1 and 200" });
+        limit = Number(rawLimit);
+        if (limit < 1 || limit > 200) return sendJson(res, 400, { error: "limit must be an integer between 1 and 200" });
+      }
+      const rawSince = url.searchParams.get("since");
+      if (rawSince !== null && !/^\d+$/.test(rawSince) && Number.isNaN(Date.parse(rawSince))) {
+        return sendJson(res, 400, { error: "since must be epoch milliseconds or an ISO date" });
+      }
+      if (!audit) return sendJson(res, 200, { events: [], scannedTruncated: false });
+      try {
+        const result = await audit.read({
+          limit,
+          actor: url.searchParams.get("actor") || null,
+          type: url.searchParams.get("type") || null,
+          cardId: url.searchParams.get("cardId") || null,
+          botId: url.searchParams.get("botId") || null,
+          q: url.searchParams.get("q") || null,
+          since: rawSince,
+        });
+        return sendJson(res, 200, result);
+      } catch (err) {
+        return sendJson(res, 500, { error: err.message });
       }
     }
     if (pathname === "/api/board") {

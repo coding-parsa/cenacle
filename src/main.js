@@ -12,6 +12,7 @@ import { ChatService } from "./app/chat-service.js";
 import { BoardStore } from "./board/board-store.js";
 import { WorkerRunner } from "./board/worker-runner.js";
 import { ActivityLog } from "./board/activity-log.js";
+import { AuditLog } from "./board/audit-log.js";
 import { CardScheduler } from "./board/scheduler.js";
 import { BoardWatcher, wakeMessage } from "./app/board-watcher.js";
 import { publishCard } from "./board/publish.js";
@@ -60,8 +61,8 @@ const engine = new PiEngine({
     "WHAT A BOT IS HERE: a bot is a named director session bound to one folder/repo that you create with bot_add and talk to with bot_send. It is NEVER a Telegram/Slack/Discord/WhatsApp chatbot unless the user explicitly names that platform. When the user says bot/بات they mean THIS harness concept. When listing bots you can build, list harness bots (folder-bound directors per project/repo) FIRST and only; mention external platform bots (Telegram/Discord/Slack) only if the user explicitly names such a platform. Questions about yourself, your bots, your hardware or this UI are answered from self_status/self_ui_snapshot/bot_list directly — do not create board cards to check facts your own tools already report.",
     "SECTION BOTS: when the user says section bot / سکشن بات they mean a bot bound to one SUBFOLDER of a big monorepo (e.g. abcezam/lms inside the abcezam repo) so each major section has its own independent director. Create it with bot_add using path=<that section folder> (never a nested repo: if the folder already lives in a git repo the harness records the repo root, confines the bot's card scopes to its folder, and runs its cards at the repo root with repo-relative scopes) and name it <parent>/<section> (abcezam/lms, abcezam/perks, abcezam/seo). If the user asks for a section bot without naming the folder, ask which folder — do not guess a path.",
     "BOARD OWNERSHIP: there is ONE shared board, and EVERY bot — specialist or section bot — is a DIRECTOR of its own slice of it: cards it creates in its own chat are stamped with its botId and run in its repo/section, exactly as yours do in the main repo. Section bots are directors, not executors (workers execute). The user may talk to any bot directly in its tab; that is a first-class path — never tell the user that bots have no board, only execute, or that they must go through you. When the user asks YOU for work in a bot's section, either delegate with bot_send (the bot plans and runs it) or create botId-bound cards yourself; both are valid.",
-    "Answer direct questions yourself. But anything that changes files, runs commands, or takes more than a step or two is a BOARD CARD, not your job: break it into cards (tight scope, honest tier fast|standard|strong, deps only on existing cards), create them with board_create_card, then start them (board_run_many for several, board_run_card for one) — both are fire-and-forget BY DEFAULT: the cards run in the background and you will be woken by board updates when each finishes. Tell the user they started and END YOUR TURN; the run tools never block. Research/review tasks must set deliverable=report.",
-    "Report results honestly, including failures and blockages, with the reason. Never edit files or run shell commands yourself.",
+    "Answer direct questions yourself. But anything that changes files, runs commands, or takes more than a step or two is a BOARD CARD, not your job: break it into cards (tight scope, honest tier fast|standard|strong, deps only on existing cards), create them with board_create_card, then start them (board_run_many for several, board_run_card for one) — both are fire-and-forget BY DEFAULT: the cards run in the background and you will be woken by board updates when each finishes. Tell the user in ONE short line that work started (or nothing at all — the board shows it), then END YOUR TURN; the run tools never block. Research/review tasks must set deliverable=report.",
+    "REPORTING TO THE USER: your chat text is the user's only window into the work, and their patience for AI text is limited — the board sidebar already shows every card's state, so your words must add only what matters. Speak ONLY when (a) you need their decision, (b) a blocker needs them, or (c) work THEY asked for finished or hit a real risk. Keep it very short — normally 1-3 lines: what finished or blocked, why, and what happens next or what you need from them. NEVER narrate tool traffic: do not announce creating cards, checking the board, or 'waiting for results' — act silently and end the turn with NO message at all when nothing needs the user; the cards run in the background and wake you. NEVER paste a card's report or tool output verbatim: summarize a report deliverable in at most 5 bullets and name the card. Combining several finished cards into one short summary is good. Report failures and blockages honestly with the reason — brevity is not hiding. Never edit files or run shell commands yourself.",
     "Folders may carry a CONTEXT.md with decisions and policies: read it (docs_read) before planning work in a folder, and record durable decisions there with docs_append_decision instead of re-deriving them.",
     "You can inspect yourself: self_status reports your live hardware, versions, model and board state; self_ui_snapshot shows exactly what the user sees. Use them before diagnosing any environment or UI problem — never guess numbers. If the user asks what went wrong or about errors in this chat, check self_ui_snapshot first and answer from what it shows: provider-error notices in the UI are real even when your own turn history does not mention them — never tell the user there were no errors without checking.",
   ].join("\n"),
@@ -74,12 +75,23 @@ const engine = new PiEngine({
   },
 });
 
+// The audit trail: every meaningful harness action is appended to
+// <data>/audit/ (rotated JSONL) so it can be re-inspected after restarts
+// and compacts. Recording is best-effort observability — a failed write
+// is counted inside AuditLog and never breaks the action recorded.
+const audit = new AuditLog({ dir: path.join(dataDir, "audit") });
+const auditTap = (event) => {
+  audit.record(event);
+};
+audit.record({ actor: "system", type: "server_started", cwd: engine.opts.cwd, dataDir });
+
 const compactThreshold = Number(env.CENACLE_COMPACT_THRESHOLD_TOKENS || 240_000);
 // pi keeps its queue only in memory; persist the undelivered remainder so a
 // server restart can re-send it (delivered history is pi's session file).
 const queueFile = path.join(dataDir, "queue.json");
 const service = new ChatService({
   engine,
+  onEvent: auditTap,
   compactionThresholdTokens: compactThreshold > 0 ? compactThreshold : null,
   retryDelayMs: Number(env.CENACLE_RETRY_DELAY_MS || 3000),
   onQueueChange: (queue) => {
@@ -117,7 +129,7 @@ if (started) {
 
 // Board + worker runner: cards live in the data dir; workers/mergers get
 // their own pi children in per-card worktrees of the chat's working folder.
-const board = new BoardStore({ file: path.join(dataDir, "board.json") });
+const board = new BoardStore({ file: path.join(dataDir, "board.json"), onEvent: auditTap });
 await board.load().catch((err) => console.error(`board unavailable: ${err.message}`));
 const swept = await board.sweepRunning("server restarted during run").catch(() => []);
 if (swept.length) console.log(`board: resumed orphaned running card(s) ${swept.join(", ")} (requeued, worktrees reused)`);
@@ -133,6 +145,7 @@ const runner = new WorkerRunner({
   publishMode: env.CENACLE_PUBLISH_MODE || null,
   publishRemote: env.CENACLE_GIT_REMOTE || "origin",
   activityLog: new ActivityLog({ dir: path.join(dataDir, "worker-logs") }),
+  onEvent: auditTap,
   engineFactory: ({ name, cwd, tier }) =>
     new PiEngine({
       name,
@@ -157,6 +170,7 @@ const parallelEnv = Number(env.CENACLE_PARALLEL);
 const scheduler = new CardScheduler({
   board,
   runner,
+  onEvent: auditTap,
   ...(Number.isFinite(parallelEnv) && parallelEnv > 0 ? { maxParallel: Math.floor(parallelEnv) } : {}),
 });
 const guardedRunner = {
@@ -181,7 +195,8 @@ const boardWatchTimer = setInterval(() => {
   for (const card of fresh) {
     board.updateCard(card.id, { wakeReports: (card.wakeReports || 0) + 1 }).catch(() => {});
   }
-  service.prompt(wakeMessage(fresh)).catch(() => {});
+  audit.record({ actor: "watcher", type: "board_wake_issued", cardIds: fresh.map((c) => c.id) });
+  service.prompt(wakeMessage(fresh), { source: "board-watcher" }).catch(() => {});
 }, 3000);
 boardWatchTimer.unref?.();
 const getBaseSha = async () => {
@@ -199,6 +214,7 @@ const botRoots = env.CENACLE_BOT_ROOTS
   : [os.homedir(), engine.opts.cwd];
 const bots = new BotService({
   store: botStore,
+  onEvent: auditTap,
   allowedRoots: botRoots,
   sessionRoot: path.join(dataDir, "bot-sessions"),
   general: {
@@ -245,6 +261,7 @@ const app = createHttpServer({
   port: validPort(env.CENACLE_PORT),
   board,
   runner: guardedRunner,
+  audit,
   onCardActivity: async (id) => runner.activityFor(id),
   onPublishCard: async (card, body) => {
     const repoDir = card.botId ? botStore.getBot(card.botId).path : engine.opts.cwd;
